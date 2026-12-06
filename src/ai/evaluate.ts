@@ -403,17 +403,18 @@ function reserveOf(threats: Threat[], counts: number[], melds: number, s: number
 
 /**
  * What folding costs: safe tiles run out. `costs` are my tiles' deal-in costs,
- * safest first. About four tiles in ten have to come from the hand; the rest
- * of the time the draw itself, or a tile that has just passed, is safe. (nisi:
- * folding with no genbutsu deals in about 10% of the time, with two about 5%.)
+ * safest first. Each further tile is needed half as often as the one before:
+ * the hand may end first, and the draw itself or a tile that has just passed
+ * is often safe. That gives about 2, 1 and 0.5 forced unsafe discards with 0,
+ * 1 and 2 genbutsu in hand, the figures nisi measured.
  */
 function foldCost(costs: number[], draws: number): number {
-  const needed = Math.min(costs.length, Math.ceil(draws * 0.4))
+  const needed = Math.min(costs.length, 4, draws)
   let value = 0
-  let decay = 1
+  let weight = 1
   for (let i = 0; i < needed; i++) {
-    value -= costs[i] * decay
-    decay *= 0.75
+    value -= costs[i] * weight
+    weight *= 0.5
   }
   return value
 }
@@ -458,6 +459,7 @@ function buildCandidate(a: BuildArgs): Candidate {
   let winProb = node.f[draws]
   let attack = node.h[draws]
   let tenpaiAtDraw = node.tp[draws]
+  let stick = node.st[draws]
   // 手変わり tegawari: draws that improve the hand without lowering shanten.
   let flex = 0
   let flexTiles = 0
@@ -470,6 +472,7 @@ function buildCandidate(a: BuildArgs): Candidate {
     winProb = teg.f[draws]
     attack = teg.h[draws]
     tenpaiAtDraw = teg.tp[draws]
+    stick = teg.st[draws]
   }
   const risk = riskOf(view, threats, k, isAka(a.tile))
 
@@ -478,7 +481,6 @@ function buildCandidate(a: BuildArgs): Candidate {
   const drawRisk = averageDrawRisk(view, threats)
   const outlook = pushOutlook(curve, draws, winProb, drawRisk.prob * (committed ? 1 : 0.6))
   const futureRisk = outlook.pushes * drawRisk.cost * (committed ? 1 : 0.6)
-  const stick = a.riichi ? 1000 * (1 - winProb) : 0
   const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - stick - outlook.tsumoLoss
 
   // Folding: I need a safe tile for about half the remaining turns (the rest I draw one).
@@ -767,7 +769,7 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
   const drawRisk = averageDrawRisk(view, threats)
   const outlook = pushOutlook(curve, draws + 1, winProb, drawRisk.prob * (locked ? 1 : 0.6))
   const futureRisk = outlook.pushes * drawRisk.cost * (locked ? 1 : 0.6)
-  const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - outlook.tsumoLoss
+  const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - node.st[draws] - outlook.tsumoLoss
   const hand: Kind[] = []
   for (let j = 0; j < 34; j++) for (let c = 0; c < counts[j]; c++) hand.push(j)
   const costs = hand.map((j) => riskCost(view, threats, j)).sort((x, y) => x - y)
@@ -793,7 +795,7 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
     dealIn: 0,
     dealInCost: 0,
     futureRisk,
-    stick: 0,
+    stick: node.st[draws],
     flex: 0,
     flexTiles: 0,
     reserve: 0,

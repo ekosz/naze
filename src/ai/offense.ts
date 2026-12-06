@@ -44,6 +44,8 @@ export interface Node {
   f: Float64Array
   h: Float64Array
   tp: Float64Array
+  /** Expected riichi sticks (points) paid and not won back. */
+  st: Float64Array
   /** Tenpai only. */
   waits: LeafWait[]
   furiten: boolean
@@ -180,6 +182,7 @@ function emptyNode(s: number, draws: number): Node {
     f: new Float64Array(draws + 1),
     h: new Float64Array(draws + 1),
     tp: new Float64Array(draws + 1),
+    st: new Float64Array(draws + 1),
     waits: [],
     furiten: false,
     yaku: new Map(),
@@ -245,6 +248,8 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
     node.f[t] = s * (p + (1 - p) * node.f[t - 1])
     node.h[t] = s * (pv + (1 - p) * node.h[t - 1])
     node.tp[t] = s * (1 - p) * node.tp[t - 1]
+    // A riichi costs 1,000 that only a win brings back.
+    if (ctx.mode === 'riichi') node.st[t] = 1000 * (1 - node.f[t])
   }
   return node
 }
@@ -402,14 +407,17 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
       let f = (1 - qTotal) * node.f[t - 1]
       let h = (1 - qTotal) * node.h[t - 1]
       let tp = (1 - qTotal) * node.tp[t - 1]
+      let st = (1 - qTotal) * node.st[t - 1]
       for (const kid of kids) {
         f += kid.q * kid.child.f[t - 1]
         h += kid.q * kid.child.h[t - 1]
         tp += kid.q * kid.child.tp[t - 1]
+        st += kid.q * kid.child.st[t - 1]
       }
       node.f[t] = sg * f
       node.h[t] = sg * h
       node.tp[t] = sg * tp
+      node.st[t] = sg * st
     }
   }
   fill()
@@ -454,6 +462,7 @@ export interface Tegawari {
   f: Float64Array
   h: Float64Array
   tp: Float64Array
+  st: Float64Array
   /** Live tiles that improve the hand without lowering shanten. */
   tiles: number
   kinds: Kind[]
@@ -516,13 +525,17 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
     f: new Float64Array(T + 1),
     h: new Float64Array(T + 1),
     tp: new Float64Array(T + 1),
+    st: new Float64Array(T + 1),
     tiles,
     kinds,
   }
-  if (alts.length === 0) {
+  if (alts.length === 0 || (node.shanten === 0 && ctx.mode === 'riichi')) {
     out.f.set(node.f)
     out.h.set(node.h)
     out.tp.set(node.tp)
+    out.st.set(node.st)
+    out.tiles = 0
+    out.kinds = []
     return out
   }
   const stay = Math.max(0, 1 - node.q - qAlt)
@@ -533,14 +546,17 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
     let f = node.f[t] / sg - (1 - node.q) * node.f[t - 1] + stay * out.f[t - 1]
     let h = node.h[t] / sg - (1 - node.q) * node.h[t - 1] + stay * out.h[t - 1]
     let tp = node.tp[t] / sg - (1 - node.q) * node.tp[t - 1] + stay * out.tp[t - 1]
+    let st = node.st[t] / sg - (1 - node.q) * node.st[t - 1] + stay * out.st[t - 1]
     for (const a of alts) {
       f += a.q * a.child.f[t - 1]
       h += a.q * a.child.h[t - 1]
       tp += a.q * a.child.tp[t - 1]
+      st += a.q * a.child.st[t - 1]
     }
     out.f[t] = sg * f
     out.h[t] = sg * h
     out.tp[t] = sg * Math.max(0, tp)
+    out.st[t] = sg * Math.max(0, st)
   }
   return out
 }

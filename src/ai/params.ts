@@ -167,10 +167,10 @@ export function threatSoon(turn: number): number {
 
 /** Verdict thresholds, in points of expected value lost. */
 export const GRADES = [
-  { id: 'best', max: 35 },
-  { id: 'good', max: 130 },
-  { id: 'inaccuracy', max: 380 },
-  { id: 'mistake', max: 1000 },
+  { id: 'best', max: 30 },
+  { id: 'good', max: 110 },
+  { id: 'inaccuracy', max: 320 },
+  { id: 'mistake', max: 850 },
   { id: 'blunder', max: Infinity },
 ] as const
 
