@@ -1,0 +1,555 @@
+/**
+ * Offence model: how often a hand wins and what it wins.
+ *
+ * A hand is a node. Its children are the hands it becomes after drawing one of
+ * its 受け入れ ukeire (a tile that lowers 向聴 shanten) and making the best
+ * discard. A tenpai hand is a leaf, scored with the real yaku engine on each
+ * wait. For every node we carry three curves indexed by "draws I still have":
+ *
+ *   f[t]  probability of winning
+ *   h[t]  expected points won
+ *   tp[t] probability of sitting tenpai (unwon) when the draws run out
+ *
+ * so the answer for any point in the hand is a table lookup. Each go-around is
+ * first survived (an opponent may win: `sigma`) and then drawn.
+ *
+ * Far from tenpai the tree is narrowed to the likeliest draws at each depth
+ * (a beam), each standing in for the rest in proportion. Nothing here is
+ * sampled, so the same position always gets the same numbers.
+ */
+
+import { shanten, shantenStandard } from '../engine/shanten'
+import { type Kind, isHonor, isYaochuu } from '../engine/tiles'
+import { type Meld, type WinResult, type YakuId, basePoints, decompose, evaluateWin, payment } from '../engine/yaku'
+import { CALL_FACTOR, RIICHI_BONUS_HAN, RON_FACTOR, RON_TILE_BIAS } from './params'
+
+/** riichi: closed, will riichi when tenpai. dama: closed, stays silent. open: will call. */
+export type Mode = 'riichi' | 'dama' | 'open'
+
+export interface LeafWait {
+  kind: Kind
+  /** Copies I cannot see. */
+  live: number
+  /** Points if won by ron / tsumo (0 = no yaku that way). */
+  ron: number
+  tsumo: number
+  result: WinResult | null
+}
+
+export interface Node {
+  shanten: number
+  /** 受け入れ ukeire: live tiles that advance the hand. */
+  ukeire: number
+  accept: Kind[]
+  f: Float64Array
+  h: Float64Array
+  tp: Float64Array
+  /** Tenpai only. */
+  waits: LeafWait[]
+  furiten: boolean
+  /** Share of this hand's wins that include each yaku. */
+  yaku: Map<YakuId, number>
+  /** Average ukeire one step later (for tenpai children: live winning tiles). */
+  nextUkeire: number
+  /** Share of the next step that is 良形 ryoukei (a wait or shape of 6+ tiles). */
+  goodShape: number
+  /** Chance per draw that the hand advances (or, when tenpai, wins). */
+  q: number
+  /** Kinds this hand would pon from a closed hand. */
+  ponKinds: Kind[]
+}
+
+export interface OffenseCtx {
+  /** My 14 tiles before the discard under study: draws beyond these use up live tiles. */
+  root: number[]
+  live: number[]
+  unseen: number
+  melds: Meld[]
+  mode: Mode
+  /** Closed now, but planning to call: leaves are scored with one set opened. */
+  fakeOpen: boolean
+  /** Draws I still expect to make. */
+  draws: number
+  /** sigma[i]: chance that no opponent wins during go-around i (0 = the next one). */
+  sigma: number[]
+  bakaze: Kind
+  jikaze: Kind
+  isDealer: boolean
+  honba: number
+  /** Points on the table that the winner collects (供託 kyoutaku riichi sticks). */
+  pot: number
+  doraValue: number[]
+  /** Dora and aka already locked into melds, plus aka in the concealed hand. */
+  meldDora: number
+  aka: number
+  myDiscards: Set<Kind>
+  /** How many draws to follow at each depth. */
+  beam: number[]
+  cache: Map<string, Node>
+  /**
+   * For a closed hand: the same hand played open. Lets a node take a ポン pon
+   * of a 役牌 yakuhai pair when that beats staying closed.
+   */
+  pon?: OffenseCtx
+  yakuhai?: boolean[]
+}
+
+const sh = (ctx: OffenseCtx, counts: number[]): number =>
+  ctx.fakeOpen || ctx.melds.length > 0 ? shantenStandard(counts, ctx.melds.length) : shanten(counts, 0)
+
+const effLive = (ctx: OffenseCtx, counts: number[], k: Kind): number =>
+  ctx.live[k] - Math.max(0, counts[k] - ctx.root[k])
+
+/** How readily opponents throw a tile I am waiting on, relative to an average tile. */
+function ronBias(ctx: OffenseCtx, k: Kind): number {
+  if (isHonor(k)) return RON_TILE_BIAS.honor
+  const n = k % 9
+  let bias = n === 0 || n === 8 ? RON_TILE_BIAS.terminal : n === 1 || n === 7 ? RON_TILE_BIAS.edge : n === 2 || n === 6 ? RON_TILE_BIAS.inner : RON_TILE_BIAS.middle
+  // 筋引っ掛け suji hikkake: my own discards make this tile look safe.
+  const low = n >= 3 // a ryanmen could wait on this tile and the one three below
+  const high = n <= 5
+  const lowGone = !low || ctx.myDiscards.has(k - 3)
+  const highGone = !high || ctx.myDiscards.has(k + 3)
+  const shown = (low && ctx.myDiscards.has(k - 3)) || (high && ctx.myDiscards.has(k + 3))
+  if (lowGone && highGone && shown) bias = Math.max(bias, RON_TILE_BIAS.sujiTrap)
+  return bias
+}
+
+function scoreWin(ctx: OffenseCtx, counts: number[], k: Kind, tsumo: boolean): { points: number; result: WinResult | null } {
+  let dora = ctx.meldDora
+  for (let j = 0; j < 34; j++) if (counts[j] && ctx.doraValue[j]) dora += counts[j] * ctx.doraValue[j]
+  const input = {
+    hand: counts,
+    melds: ctx.melds,
+    winKind: k,
+    tsumo,
+    riichi: (ctx.mode === 'riichi' ? 1 : 0) as 0 | 1,
+    bakaze: ctx.bakaze,
+    jikaze: ctx.jikaze,
+    dora,
+    aka: ctx.aka,
+  }
+  let result: WinResult | null = null
+  if (!ctx.fakeOpen) {
+    result = evaluateWin(input)
+  } else {
+    // Planning to call: score the hand with one of its sets shown.
+    for (const d of decompose(counts)) {
+      if (d.sets.length + ctx.melds.length !== 4) continue
+      const tried = new Set<string>()
+      for (const s of d.sets) {
+        const key = `${s.type}${s.kind}`
+        if (tried.has(key)) continue
+        tried.add(key)
+        const c = counts.slice()
+        let meld: Meld
+        if (s.type === 'koutsu') {
+          c[s.kind] -= 3
+          meld = { type: 'pon', tiles: [s.kind * 4 + 1, s.kind * 4 + 2, s.kind * 4 + 3], called: null, from: null }
+        } else {
+          c[s.kind]--
+          c[s.kind + 1]--
+          c[s.kind + 2]--
+          meld = {
+            type: 'chii',
+            tiles: [s.kind * 4 + 1, (s.kind + 1) * 4 + 1, (s.kind + 2) * 4 + 1],
+            called: null,
+            from: null,
+          }
+        }
+        if (c[k] < 1) continue // the winning tile must stay in the concealed part
+        const r = evaluateWin({ ...input, hand: c, melds: [...ctx.melds, meld] })
+        if (r && (!result || r.base > result.base)) result = r
+      }
+    }
+  }
+  if (!result) return { points: 0, result: null }
+  let base = result.base
+  if (ctx.mode === 'riichi' && result.yakuman === 0) {
+    // 裏ドラ uradora and 一発 ippatsu: sometimes one more han.
+    base = (1 - RIICHI_BONUS_HAN) * base + RIICHI_BONUS_HAN * basePoints(result.han + 1, result.fu, 0)
+  }
+  return { points: payment(base, ctx.isDealer, tsumo, ctx.honba).total + ctx.pot, result }
+}
+
+function emptyNode(s: number, draws: number): Node {
+  return {
+    shanten: s,
+    ukeire: 0,
+    accept: [],
+    f: new Float64Array(draws + 1),
+    h: new Float64Array(draws + 1),
+    tp: new Float64Array(draws + 1),
+    waits: [],
+    furiten: false,
+    yaku: new Map(),
+    nextUkeire: 0,
+    goodShape: 0,
+    q: 0,
+    ponKinds: [],
+  }
+}
+
+function leaf(ctx: OffenseCtx, counts: number[]): Node {
+  const T = ctx.draws
+  const node = emptyNode(0, T)
+  const n = ctx.unseen
+  let pTsumo = 0
+  let pRon = 0
+  let pv = 0
+  let liveTotal = 0
+  const kappa = 3 * RON_FACTOR[ctx.mode]
+  const waitKinds: Kind[] = []
+  for (let k = 0; k < 34; k++) {
+    if (counts[k] >= 4) continue
+    counts[k]++
+    if (sh(ctx, counts) === -1) waitKinds.push(k)
+    counts[k]--
+  }
+  node.furiten = waitKinds.some((k) => ctx.myDiscards.has(k))
+  let yakuWeight = 0
+  for (const k of waitKinds) {
+    const liveK = Math.max(0, effLive(ctx, counts, k))
+    counts[k]++
+    const ron = scoreWin(ctx, counts, k, false)
+    const tsumo = scoreWin(ctx, counts, k, true)
+    counts[k]--
+    const ronPoints = node.furiten ? 0 : ron.points
+    node.waits.push({ kind: k, live: liveK, ron: ronPoints, tsumo: tsumo.points, result: ron.result ?? tsumo.result })
+    if (liveK === 0) continue
+    liveTotal += liveK
+    const rate = liveK / n
+    if (tsumo.points > 0) {
+      pTsumo += rate
+      pv += rate * tsumo.points
+    }
+    if (ronPoints > 0) {
+      const r = rate * kappa * ronBias(ctx, k)
+      pRon += r
+      pv += r * ronPoints
+    }
+    const shown = ron.result ?? tsumo.result
+    if (shown) {
+      yakuWeight += liveK
+      for (const y of shown.yaku) node.yaku.set(y.id, (node.yaku.get(y.id) ?? 0) + liveK)
+    }
+  }
+  for (const [id, w] of node.yaku) node.yaku.set(id, w / yakuWeight)
+  node.ukeire = liveTotal
+  node.accept = waitKinds
+  const p = Math.min(0.9, pTsumo + pRon)
+  node.q = p
+  node.tp[0] = 1
+  for (let t = 1; t <= T; t++) {
+    const s = ctx.sigma[T - t] ?? 1
+    node.f[t] = s * (p + (1 - p) * node.f[t - 1])
+    node.h[t] = s * (pv + (1 - p) * node.h[t - 1])
+    node.tp[t] = s * (1 - p) * node.tp[t - 1]
+  }
+  return node
+}
+
+/** Can tile `k`, just added to `counts`, be taken from a discard instead of drawn? */
+function callBoost(ctx: OffenseCtx, counts: number[], k: Kind): number {
+  if (ctx.mode !== 'open') return 1
+  if (counts[k] >= 3) return 1 + 3 * CALL_FACTOR.pon
+  if (k < 27) {
+    const n = k % 9
+    const has = (d: number): boolean => n + d >= 0 && n + d <= 8 && counts[k + d] > 0
+    if ((has(-2) && has(-1)) || (has(-1) && has(1)) || (has(1) && has(2))) return 1 + CALL_FACTOR.chii
+  }
+  return 1
+}
+
+/** Live tiles that lower shanten, without building the subtree. */
+export function quickUkeire(ctx: OffenseCtx, counts: number[], s: number): { total: number; kinds: Kind[] } {
+  let total = 0
+  const kinds: Kind[] = []
+  for (let k = 0; k < 34; k++) {
+    if (counts[k] >= 4) continue
+    const n = effLive(ctx, counts, k)
+    if (n <= 0) continue
+    counts[k]++
+    if (sh(ctx, counts) < s) {
+      total += n
+      kinds.push(k)
+    }
+    counts[k]--
+  }
+  return { total, kinds }
+}
+
+/** After drawing into 14 tiles: the discard that keeps `target` shanten and plays best. */
+function bestAfterDraw(ctx: OffenseCtx, counts: number[], target: number, depth: number): Node | null {
+  const options: Kind[] = []
+  for (let x = 0; x < 34; x++) {
+    if (counts[x] === 0) continue
+    counts[x]--
+    if (sh(ctx, counts) === target) options.push(x)
+    counts[x]++
+  }
+  if (options.length === 0) return null
+  const left = Math.max(1, ctx.draws - depth)
+  let best: Node | null = null
+  if (target === 0) {
+    for (const x of options) {
+      counts[x]--
+      const node = evalNode(ctx, counts, depth)
+      counts[x]++
+      if (!best || node.h[left] > best.h[left] || (node.h[left] === best.h[left] && node.ukeire > best.ukeire)) best = node
+    }
+    return best
+  }
+  let pick = options[0]
+  let pickScore = -Infinity
+  const closed = !ctx.fakeOpen && ctx.melds.length === 0
+  for (const x of options) {
+    counts[x]--
+    // Ukeire, counting draws that only help 七対子 chiitoitsu at less than face
+    // value: they are wide but each one is used up as soon as it pairs.
+    let u = 0
+    for (let k = 0; k < 34; k++) {
+      if (counts[k] >= 4) continue
+      const n = effLive(ctx, counts, k)
+      if (n <= 0) continue
+      counts[k]++
+      if (sh(ctx, counts) < target) u += closed && shantenStandard(counts, 0) >= target ? n * 0.45 : n
+      counts[k]--
+    }
+    counts[x]++
+    // Among equal ukeire, throw what is worth least: not dora, and terminals / honors first.
+    const score = u * 10 - ctx.doraValue[x] * 4 + (isYaochuu(x) ? 1.5 : 0) + (isHonor(x) ? 0.5 : 0)
+    if (score > pickScore) {
+      pickScore = score
+      pick = x
+    }
+  }
+  counts[pick]--
+  best = evalNode(ctx, counts, depth)
+  counts[pick]++
+  return best
+}
+
+export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node {
+  const key = counts.join('')
+  const cached = ctx.cache.get(key)
+  if (cached) return cached
+  const s = sh(ctx, counts)
+  let node: Node
+  if (s <= 0) {
+    node = leaf(ctx, counts)
+    ctx.cache.set(key, node)
+    return node
+  }
+  const T = ctx.draws
+  node = emptyNode(s, T)
+  const accepts: { k: Kind; n: number }[] = []
+  for (let k = 0; k < 34; k++) {
+    if (counts[k] >= 4) continue
+    const n = effLive(ctx, counts, k)
+    if (n <= 0) continue
+    counts[k]++
+    if (sh(ctx, counts) < s) accepts.push({ k, n })
+    counts[k]--
+  }
+  node.accept = accepts.map((a) => a.k)
+  node.ukeire = accepts.reduce((sum, a) => sum + a.n, 0)
+  if (accepts.length === 0) {
+    ctx.cache.set(key, node)
+    return node
+  }
+  // Beam: when there are more draws than we can afford to follow, follow an
+  // evenly spaced sample of them (ordered by how many copies are live), each
+  // standing in for its neighbours. Taking only the most plentiful draws would
+  // flatter the hand.
+  const width = ctx.beam[depth] ?? 1
+  let followed: { k: Kind; n: number; weight: number }[]
+  if (accepts.length > width) {
+    const sorted = [...accepts].sort((a, b) => b.n - a.n || a.k - b.k)
+    followed = []
+    for (let i = 0; i < width; i++) {
+      const from = Math.floor((i * sorted.length) / width)
+      const to = Math.floor(((i + 1) * sorted.length) / width)
+      let weight = 0
+      for (let j = from; j < to; j++) weight += sorted[j].n
+      const rep = sorted[Math.floor((from + to - 1) / 2)]
+      followed.push({ k: rep.k, n: rep.n, weight })
+    }
+  } else {
+    followed = accepts.map((a) => ({ ...a, weight: a.n }))
+  }
+  const kids: { q: number; n: number; child: Node }[] = []
+  let qTotal = 0
+  for (const a of followed) {
+    counts[a.k]++
+    const child = bestAfterDraw(ctx, counts, s - 1, depth + 1)
+    const boost = callBoost(ctx, counts, a.k)
+    counts[a.k]--
+    if (!child) continue
+    const q = (a.weight / ctx.unseen) * boost
+    kids.push({ q, n: a.weight, child })
+    qTotal += q
+  }
+  const left = Math.max(1, T - depth - 1)
+  const fill = (): void => {
+    if (qTotal > 0.92) {
+      const shrink = 0.92 / qTotal
+      for (const kid of kids) kid.q *= shrink
+      qTotal = 0.92
+    }
+    for (let t = 1; t <= T; t++) {
+      const sg = ctx.sigma[T - t] ?? 1
+      let f = (1 - qTotal) * node.f[t - 1]
+      let h = (1 - qTotal) * node.h[t - 1]
+      let tp = (1 - qTotal) * node.tp[t - 1]
+      for (const kid of kids) {
+        f += kid.q * kid.child.f[t - 1]
+        h += kid.q * kid.child.h[t - 1]
+        tp += kid.q * kid.child.tp[t - 1]
+      }
+      node.f[t] = sg * f
+      node.h[t] = sg * h
+      node.tp[t] = sg * tp
+    }
+  }
+  fill()
+  // A closed hand may still pon a yakuhai pair, if that is worth more than waiting.
+  if (ctx.pon && ctx.yakuhai) {
+    for (const a of accepts) {
+      if (counts[a.k] !== 2 || !ctx.yakuhai[a.k]) continue
+      counts[a.k]++
+      const target = shantenStandard(counts, ctx.melds.length)
+      const child = bestAfterDraw(ctx.pon, counts, target, depth + 1)
+      counts[a.k]--
+      if (!child || child.h[left] <= node.h[left]) continue
+      const q = (a.n / ctx.unseen) * 3 * CALL_FACTOR.pon
+      kids.push({ q, n: 0, child })
+      qTotal += q
+      node.ponKinds.push(a.k)
+    }
+    if (node.ponKinds.length) fill()
+  }
+  node.q = qTotal
+  // Summaries for the explanation.
+  let wSum = 0
+  let nSum = 0
+  for (const kid of kids) {
+    nSum += kid.n
+    node.nextUkeire += kid.n * kid.child.ukeire
+    if (kid.child.ukeire >= (kid.child.shanten === 0 ? 6 : 16)) node.goodShape += kid.n
+    const w = kid.q * (kid.child.f[left] + 1e-9)
+    wSum += w
+    for (const [id, share] of kid.child.yaku) node.yaku.set(id, (node.yaku.get(id) ?? 0) + w * share)
+  }
+  if (nSum > 0) {
+    node.nextUkeire /= nSum
+    node.goodShape /= nSum
+  }
+  if (wSum > 0) for (const [id, v] of node.yaku) node.yaku.set(id, v / wSum)
+  ctx.cache.set(key, node)
+  return node
+}
+
+export interface Tegawari {
+  f: Float64Array
+  h: Float64Array
+  tp: Float64Array
+  /** Live tiles that improve the hand without lowering shanten. */
+  tiles: number
+  kinds: Kind[]
+}
+
+/**
+ * 手変わり tegawari at the root: draws that do not lower shanten but, after
+ * swapping a tile out, leave a hand worth more. Returns the root's curves with
+ * those draws added as extra branches.
+ */
+export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt: OffenseCtx = ctx): Tegawari {
+  const T = ctx.draws
+  const s = node.shanten
+  const accepted = new Set(node.accept)
+  const near = new Array<boolean>(34).fill(false)
+  for (let k = 0; k < 34; k++) {
+    if (!counts[k]) continue
+    near[k] = true
+    if (k < 27) {
+      const n = k % 9
+      for (let d = -2; d <= 2; d++) if (n + d >= 0 && n + d <= 8) near[k + d] = true
+    }
+  }
+  const horizon = Math.max(1, T - 1)
+  const alts: { q: number; child: Node }[] = []
+  const kinds: Kind[] = []
+  let tiles = 0
+  let qAlt = 0
+  for (let b = 0; b < 34; b++) {
+    if (!near[b] || accepted.has(b) || counts[b] >= 4) continue
+    const n = effLive(ctx, counts, b)
+    if (n <= 0) continue
+    counts[b]++
+    const swaps: { x: Kind; u: number }[] = []
+    for (let x = 0; x < 34; x++) {
+      if (x === b || !counts[x]) continue
+      counts[x]--
+      if (sh(ctx, counts) === s) swaps.push({ x, u: quickUkeire(ctx, counts, s).total })
+      counts[x]++
+    }
+    swaps.sort((p, q) => q.u - p.u)
+    let best: Node | null = null
+    const sw = swaps[0]
+    // A swap that does not widen the hand is only worth a look if it adds a dora.
+    if (sw && (sw.u > node.ukeire || ctx.doraValue[b] > 0)) {
+      counts[sw.x]--
+      best = evalNode(alt, counts, 0)
+      counts[sw.x]++
+    }
+    counts[b]--
+    if (best && best.h[horizon] > node.h[horizon] * 1.03 + 1) {
+      const q = n / ctx.unseen
+      alts.push({ q, child: best })
+      qAlt += q
+      tiles += n
+      kinds.push(b)
+    }
+  }
+  const out: Tegawari = {
+    f: new Float64Array(T + 1),
+    h: new Float64Array(T + 1),
+    tp: new Float64Array(T + 1),
+    tiles,
+    kinds,
+  }
+  if (alts.length === 0) {
+    out.f.set(node.f)
+    out.h.set(node.h)
+    out.tp.set(node.tp)
+    return out
+  }
+  const stay = Math.max(0, 1 - node.q - qAlt)
+  out.tp[0] = node.tp[0]
+  for (let t = 1; t <= T; t++) {
+    const sg = ctx.sigma[T - t] ?? 1
+    // What the ordinary branches contribute, recovered from the node's own curves.
+    let f = node.f[t] / sg - (1 - node.q) * node.f[t - 1] + stay * out.f[t - 1]
+    let h = node.h[t] / sg - (1 - node.q) * node.h[t - 1] + stay * out.h[t - 1]
+    let tp = node.tp[t] / sg - (1 - node.q) * node.tp[t - 1] + stay * out.tp[t - 1]
+    for (const a of alts) {
+      f += a.q * a.child.f[t - 1]
+      h += a.q * a.child.h[t - 1]
+      tp += a.q * a.child.tp[t - 1]
+    }
+    out.f[t] = sg * f
+    out.h[t] = sg * h
+    out.tp[t] = sg * Math.max(0, tp)
+  }
+  return out
+}
+
+/** Beam widths by how far the hand is from tenpai. */
+export function beamFor(shantenAfterDiscard: number, narrow = false): number[] {
+  if (narrow) return [12, 3, 2, 1, 1, 1, 1, 1]
+  if (shantenAfterDiscard <= 2) return [99, 99, 99]
+  if (shantenAfterDiscard === 3) return [99, 8, 4, 99]
+  if (shantenAfterDiscard === 4) return [99, 6, 3, 2, 99]
+  return [99, 4, 2, 2, 1, 1, 1, 1]
+}
