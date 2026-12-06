@@ -106,11 +106,11 @@ export const TENPAI_BY_MELDS: number[][] = [
 ]
 
 /**
- * Chance that a closed hand has declared riichi or is silently tenpai by a
- * given go-around (index = turn). From the cumulative riichi rate and the
- * shanten-by-turn tables in koba::blog 天鳳統計(2).
+ * Share of hands still in play that are tenpai by a given go-around (index =
+ * turn), riichi included. Source: koba::blog 天鳳統計(2), shanten by turn. Used
+ * for how soon a quiet opponent becomes dangerous.
  */
-export const MENZEN_TENPAI_CDF = [0, 0.003, 0.01, 0.02, 0.03, 0.06, 0.09, 0.135, 0.18, 0.225, 0.27, 0.305, 0.34, 0.36, 0.38, 0.395, 0.41, 0.415, 0.42, 0.42]
+export const TENPAI_BY_TURN = [0, 0.001, 0.003, 0.01, 0.025, 0.05, 0.086, 0.131, 0.181, 0.231, 0.278, 0.32, 0.355, 0.384, 0.406, 0.424, 0.438, 0.45, 0.483, 0.483]
 
 /**
  * Average points paid when dealing into a riichi, seeing no dora, and how much
@@ -122,13 +122,18 @@ export const RIICHI_RON_VALUE = { child: 5860, dealer: 8270, perDora: { child: 2
 export const DAMA_RON_VALUE = { child: 4200, dealer: 6000 }
 
 /**
- * Chance per go-around that a tenpai opponent wins without my help: tsumo
- * (5.6-6% for a riichi) plus ron from the other two players (about 1.5% each
- * when they are not tenpai). Source: nisi, 鳳凰卓の基礎パラメータ (entry 425).
+ * Chance per go-around that a tenpai opponent wins without my help. A riichi
+ * is measured directly: 5.6-6% tsumo plus about 1.5% ron from each of the two
+ * other players, a little more when one of them is pushing (nisi, 鳳凰卓の基礎
+ * パラメータ, entry 425). Silent and open tenpai are fed more freely because
+ * nobody is folding against them. The quiet and open figures are set so that
+ * a table of three ordinary opponents ends about 78% of hands with one of them
+ * winning when I never do, which is what a 16% draw rate and a 21% win rate
+ * per player imply.
  */
-export const OPP_WIN_HAZARD = { riichi: 0.085, open: 0.06, quiet: 0.075 }
+export const OPP_WIN_HAZARD = { riichi: 0.095, open: 0.115, quiet: 0.13 }
 /** Share of that hazard that is tsumo (I pay part of it even when folding). */
-export const OPP_TSUMO_SHARE = 0.65
+export const OPP_TSUMO_SHARE = 0.55
 
 /**
  * How likely one opponent's discard is to be a given winning tile, relative to
@@ -136,8 +141,12 @@ export const OPP_TSUMO_SHARE = 0.65
  * player per turn against about 7% for the tsumo (nisi entry 438).
  */
 export const RON_FACTOR = { riichi: 0.24, dama: 0.7, open: 0.35 }
-/** Opponents discard a tile I could pon / chii about this readily. */
-export const CALL_FACTOR = { pon: 0.8, chii: 0.8 }
+/**
+ * How readily an opponent discards a tile I could call, relative to how often
+ * I would draw it: freely for honors and terminals, much less for the middle
+ * tiles everyone wants.
+ */
+export const CALL_FACTOR = { honor: 1, terminal: 0.8, edge: 0.6, middle: 0.45 }
 /**
  * Ron comes easier on tiles people think are safe to throw. From the per-wait
  * ron rates in nisi entry 438: 1-4 / 6-9 ryanmen 1.95%, 2-5 1.46%, 3-6 1.23%,
@@ -150,11 +159,46 @@ export const RON_TILE_BIAS = { honor: 3, terminal: 1.6, edge: 1.15, inner: 0.85,
  * ippatsu (ippatsu alone is 19% of riichi wins in 鳳凰卓; ura about 30%).
  */
 export const RIICHI_BONUS_HAN = 0.42
+/**
+ * After my riichi the others mostly fold, so they reach tenpai about half as
+ * fast (nisi: with a riichi out an open hand advances about half as fast).
+ */
+export const RIICHI_SLOWS_OTHERS = 0.5
 /** After my riichi the others fold more: their win hazard is scaled by this. */
 export const RIICHI_INTIMIDATION = 0.75
 
-/** Being tenpai instead of noten at an exhaustive draw, on average. */
-export const TENPAI_AT_DRAW_VALUE = 1750
+/**
+ * Chance that a closed hand has become a visible threat by a given go-around
+ * (index = turn): it has declared riichi. Source: cumulative riichi rate by
+ * turn, koba::blog 天鳳統計(2) (4.1% by turn 6, 12.1% by turn 10, 17% by the end).
+ */
+export const RIICHI_BY_TURN = [0, 0, 0.001, 0.004, 0.013, 0.025, 0.041, 0.06, 0.082, 0.102, 0.121, 0.136, 0.149, 0.158, 0.164, 0.167, 0.169, 0.17, 0.17, 0.17]
+
+/**
+ * When an opponent becomes a threat (riichi, or an open hand reaching tenpai)
+ * a hand that is not tenpai usually gives up. Chance that it does, by shanten:
+ * index 1 = 一向聴 iishanten, 2+ = further away. A tenpai hand keeps going.
+ */
+export const FOLD_WHEN_THREATENED = [0, 0.55, 0.9]
+
+/**
+ * Discount on the winnings of a discard that goes back a shanten, by the
+ * shanten it goes back to (index). The lookahead finds 手変わり tegawari only at
+ * the root, so it sees every improving draw of the slower hand (there they all
+ * count as ukeire) but misses the faster hand's beyond the first step. The
+ * further from tenpai, the more steps that happens over. Measured against the
+ * bots: without this the evaluator went backwards in one calm decision in
+ * eight and lost to plain widest-hand play. Close to tenpai the tree is nearly
+ * exact, so giving up a bad tenpai for a better hand is still found.
+ */
+export const STEP_BACK_DISCOUNT = [1, 0.95, 0.88, 0.75, 0.62, 0.5, 0.5, 0.5, 0.5]
+
+/**
+ * Being tenpai instead of noten at an exhaustive draw. The 3,000 points of
+ * ノーテン罰符 noten bappu make the swing 2,500 to 3,000 whenever the table is
+ * not all tenpai or all noten.
+ */
+export const TENPAI_AT_DRAW_VALUE = 2400
 
 /** Chance that somebody becomes a threat before my next few discards, by turn. */
 export function threatSoon(turn: number): number {
@@ -175,3 +219,13 @@ export const GRADES = [
 ] as const
 
 export type GradeId = (typeof GRADES)[number]['id']
+
+/**
+ * Knobs for experiments in scripts/arena.ts. Left at these values in the app.
+ */
+export const TUNING = {
+  /** Extra expected points a call must be worth before it is chosen over passing. */
+  callMargin: 0,
+  /** Multiplier on every deal-in cost: above 1 plays more cautiously. */
+  riskWeight: 1,
+}

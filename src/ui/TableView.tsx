@@ -1,0 +1,437 @@
+import type { ReactNode } from 'react'
+import { relativeSeat } from '../ai/view'
+import type { CallAction, DiscardEntry, PlayerState, Round } from '../engine/game'
+import { type Kind, type TileId, WIND_KANJI, WIND_ROMAJI, doraOf, isAka, kindKanji, kindOf, kindRomaji } from '../engine/tiles'
+import { type Meld, limitName } from '../engine/yaku'
+import { useUi } from './context'
+import type { Game } from './game'
+import { TermLink } from './Markup'
+import { Tile } from './Tile'
+
+const POSITION = ['bottom', 'right', 'top', 'left'] as const
+
+function seatWind(round: Round, seat: number): number {
+  return (seat - round.dealer + 4) % 4
+}
+
+function MeldView({ meld, small }: { meld: Meld; small?: boolean }): ReactNode {
+  const { numbers } = useUi()
+  if (meld.type === 'ankan') {
+    return (
+      <span className="meld">
+        <Tile back small={small} />
+        <Tile id={meld.tiles[1]} small={small} showNumber={numbers} />
+        <Tile id={meld.tiles[2]} small={small} showNumber={numbers} />
+        <Tile back small={small} />
+      </span>
+    )
+  }
+  return (
+    <span className="meld">
+      {meld.tiles.map((t) => (
+        <Tile key={t} id={t} small={small} sideways={t === meld.called} showNumber={numbers} />
+      ))}
+    </span>
+  )
+}
+
+function Pond({ discards, last }: { discards: DiscardEntry[]; last: TileId | null }): ReactNode {
+  const { numbers } = useUi()
+  const shown = discards.filter((d) => !d.called)
+  return (
+    <div className="pond">
+      {shown.map((d) => (
+        <Tile
+          key={d.tile}
+          id={d.tile}
+          small
+          sideways={d.riichi}
+          dim={d.tsumogiri}
+          selected={d.tile === last}
+          showNumber={numbers}
+          title={`${kindKanji(kindOf(d.tile))} ${kindRomaji(kindOf(d.tile))}${d.tsumogiri ? ' · ツモ切り tsumogiri' : ' · 手出し tedashi'}${d.riichi ? ' · 立直 riichi' : ''}`}
+        />
+      ))}
+    </div>
+  )
+}
+
+function Plate({ game, seat }: { game: Game; seat: number }): ReactNode {
+  const round = game.round
+  const p = round.players[seat]
+  const rel = relativeSeat(game.human, seat)
+  const wind = seatWind(round, seat)
+  const active = round.phase === 'turn' && round.turn === seat
+  const callout = game.callout && game.callout.seat === seat ? game.callout : null
+  return (
+    <div className={`plate${active ? ' plate-active' : ''}`}>
+      <span className={`wind${wind === 0 ? ' wind-oya' : ''}`} title={wind === 0 ? '親 oya (dealer)' : `${WIND_KANJI[wind]} ${WIND_ROMAJI[wind]}`}>
+        {WIND_KANJI[wind]}
+      </span>
+      <span className="plate-name">
+        {seat === game.human ? (
+          'You'
+        ) : (
+          <>
+            <span lang="ja">{rel.jp}</span> <i>{rel.romaji}</i>
+          </>
+        )}
+      </span>
+      <span className="plate-score">{p.score.toLocaleString('en-US')}</span>
+      {p.riichi > 0 && <span className="stick" title="立直 riichi" />}
+      {callout && (
+        <span className="callout" key={callout.key}>
+          <span lang="ja">{callout.jp}</span> <i>{callout.romaji}</i>
+        </span>
+      )}
+    </div>
+  )
+}
+
+function OpponentHand({ player, peek, reveal }: { player: PlayerState; peek: boolean; reveal: boolean }): ReactNode {
+  const { numbers } = useUi()
+  const show = peek || reveal
+  return (
+    <div className="opp-hand">
+      <span className="opp-tiles">
+        {player.hand.map((t, i) => (show ? <Tile key={t} id={t} small showNumber={numbers} /> : <Tile key={i} back small />))}
+      </span>
+      {player.melds.map((m, i) => (
+        <MeldView key={i} meld={m} small />
+      ))}
+    </div>
+  )
+}
+
+function Center({ game }: { game: Game }): ReactNode {
+  const round = game.round
+  const { numbers } = useUi()
+  const bakaze = round.bakaze - 27
+  return (
+    <div className="center">
+      <div className="center-round">
+        <span lang="ja">{WIND_KANJI[bakaze]}場</span> <i>{WIND_ROMAJI[bakaze]}-ba</i>
+      </div>
+      <div className="center-dora">
+        <TermLink id="dora" text="ドラ dora" />
+        <span className="tile-row">
+          {round.doraIndicators.map((t) => (
+            <Tile key={t} id={t} small showNumber={numbers} title={`indicator ${kindKanji(kindOf(t))}: dora is ${kindKanji(doraOf(kindOf(t)))} ${kindRomaji(doraOf(kindOf(t)))}`} />
+          ))}
+        </span>
+      </div>
+      <div className="center-meta">
+        <span title="Tiles left in the wall">
+          <span lang="ja">山</span> {round.wall.length}
+        </span>
+        {round.kyoutaku > 0 && <span title="供託 kyoutaku: riichi sticks on the table">棒 {round.kyoutaku}</span>}
+        {round.honba > 0 && <span title="本場 honba">{round.honba} 本場</span>}
+      </div>
+    </div>
+  )
+}
+
+function Seat({ game, seat }: { game: Game; seat: number }): ReactNode {
+  const round = game.round
+  const pos = POSITION[(seat - game.human + 4) % 4]
+  const p = round.players[seat]
+  const lastShown = round.lastDiscard && round.lastDiscard.seat === seat ? round.lastDiscard.tile : null
+  return (
+    <div className={`seat seat-${pos}`}>
+      <Plate game={game} seat={seat} />
+      {seat !== game.human && <OpponentHand player={p} peek={game.settings.peek} reveal={round.phase === 'end'} />}
+      <Pond discards={p.discards} last={lastShown} />
+    </div>
+  )
+}
+
+function Hand({ game }: { game: Game }): ReactNode {
+  const { numbers } = useUi()
+  const round = game.round
+  const me = round.players[game.human]
+  const pending = game.pendingTurn
+  const review = game.review
+  const drawn = round.phase === 'turn' && round.turn === game.human ? round.drawn : null
+  const tiles = [...me.hand].filter((t) => t !== drawn).sort((a, b) => a - b)
+  if (drawn !== null) tiles.push(drawn)
+  const asking = !!review?.needsAnswer
+  const best = pending?.analysis?.best
+  const marks = new Map<TileId, 'best' | 'bad' | 'hint'>()
+  if (asking && review.decision.kind === 'discard' && review.decision.chosenCandidate) {
+    const c = review.decision.chosenCandidate
+    const chosen = tiles.find((t) => kindOf(t) === c.kind && isAka(t) === c.aka)
+    if (chosen !== undefined) marks.set(chosen, 'bad')
+    if (best && !pending?.opts.canTsumo) {
+      const b = tiles.find((t) => kindOf(t) === best.kind && isAka(t) === best.aka)
+      if (b !== undefined) marks.set(b, 'best')
+    }
+  } else if (pending && pending.hint >= 2 && best) {
+    const b = tiles.find((t) => kindOf(t) === best.kind && isAka(t) === best.aka)
+    if (b !== undefined) marks.set(b, 'hint')
+  }
+  return (
+    <div className="hand">
+      <div className="hand-tiles">
+        {tiles.map((t) => {
+          const legal = !!pending && !asking && pending.opts.discards.includes(t) && (!pending.riichiMode || pending.opts.riichiDiscards.includes(t))
+          return (
+            <Tile
+              key={t}
+              id={t}
+              showNumber={numbers}
+              marked={marks.get(t) ?? null}
+              dim={!!pending && !asking && !legal}
+              onClick={pending ? () => game.discard(t) : undefined}
+              disabled={!legal}
+              style={t === drawn ? { marginLeft: 'calc(var(--tile) * 0.35)' } : undefined}
+            />
+          )
+        })}
+      </div>
+      {me.melds.length > 0 && (
+        <div className="hand-melds">
+          {me.melds.map((m, i) => (
+            <MeldView key={i} meld={m} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Actions({ game }: { game: Game }): ReactNode {
+  const { numbers } = useUi()
+  const round = game.round
+  const turn = game.pendingTurn
+  const call = game.pendingCall
+  const asking = !!game.review?.needsAnswer
+  if (round.phase === 'end') return <div className="actions" />
+  if (turn) {
+    const o = turn.opts
+    const kans: Kind[] = [...o.ankan, ...o.kakan.map(kindOf)]
+    return (
+      <div className="actions">
+        {o.canTsumo && (
+          <button type="button" className="act act-win" onClick={() => game.tsumo()} disabled={asking}>
+            <span lang="ja">ツモ</span> <i>tsumo</i>
+          </button>
+        )}
+        {o.riichiDiscards.length > 0 && (
+          <button type="button" className={`act act-riichi${turn.riichiMode ? ' act-on' : ''}`} onClick={() => game.toggleRiichiMode()} disabled={asking}>
+            <span lang="ja">立直</span> <i>riichi</i>
+          </button>
+        )}
+        {kans.map((k) => (
+          <button type="button" key={k} className="act" onClick={() => game.kan(k)} disabled={asking}>
+            <span lang="ja">カン</span> <i>kan</i> <Tile kind={k} small showNumber={numbers} />
+          </button>
+        ))}
+        <span className="actions-note">
+          {turn.riichiMode ? 'Choose the tile to declare riichi with.' : game.round.players[game.human].riichi ? 'You are in riichi.' : 'Your turn: choose a discard.'}
+        </span>
+      </div>
+    )
+  }
+  if (call) {
+    const c = call.call
+    const answer = (a: CallAction) => () => game.answerCall(a)
+    return (
+      <div className="actions">
+        <span className="actions-note">
+          <Tile id={c.tile} small showNumber={numbers} /> from {relativeSeat(game.human, c.from).jp} {relativeSeat(game.human, c.from).romaji}:
+        </span>
+        {c.ron && (
+          <button type="button" className="act act-win" onClick={answer({ type: 'ron' })} disabled={asking}>
+            <span lang="ja">ロン</span> <i>ron</i>
+          </button>
+        )}
+        {c.pon.map((pair) => (
+          <button type="button" key={`p${pair.join()}`} className="act" onClick={answer({ type: 'pon', tiles: pair })} disabled={asking}>
+            <span lang="ja">ポン</span> <i>pon</i>
+            <span className="tile-row">
+              {pair.map((t) => (
+                <Tile key={t} id={t} small showNumber={numbers} />
+              ))}
+            </span>
+          </button>
+        ))}
+        {c.chii.map((pair) => (
+          <button type="button" key={`c${pair.join()}`} className="act" onClick={answer({ type: 'chii', tiles: pair })} disabled={asking}>
+            <span lang="ja">チー</span> <i>chii</i>
+            <span className="tile-row">
+              {pair.map((t) => (
+                <Tile key={t} id={t} small showNumber={numbers} />
+              ))}
+            </span>
+          </button>
+        ))}
+        {c.minkan && (
+          <button type="button" className="act" onClick={answer({ type: 'minkan' })} disabled={asking}>
+            <span lang="ja">カン</span> <i>kan</i>
+          </button>
+        )}
+        <button type="button" className="act act-pass" onClick={answer({ type: 'pass' })} disabled={asking}>
+          Pass
+        </button>
+      </div>
+    )
+  }
+  const rel = relativeSeat(game.human, round.turn)
+  return (
+    <div className="actions">
+      <span className="actions-note">
+        {round.turn === game.human ? 'You are in riichi.' : (
+          <>
+            <span lang="ja">{rel.jp}</span> <i>{rel.romaji}</i> to play…
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
+function Result({ game }: { game: Game }): ReactNode {
+  const { numbers } = useUi()
+  const round = game.round
+  const r = round.result
+  if (!r) return null
+  const name = (seat: number): ReactNode =>
+    seat === game.human ? (
+      'You'
+    ) : (
+      <>
+        <span lang="ja">{relativeSeat(game.human, seat).jp}</span> <i>{relativeSeat(game.human, seat).romaji}</i>
+      </>
+    )
+  return (
+    <div className="result">
+      {r.type === 'ryuukyoku' ? (
+        <div className="result-block">
+          <h3>
+            <TermLink id="ryuukyoku" /> — exhaustive draw
+          </h3>
+          <p>
+            <TermLink id="tenpai" />:{' '}
+            {r.tenpai.some(Boolean)
+              ? r.tenpai.map((t, s) => (t ? <span key={s} className="chip">{name(s)}</span> : null))
+              : 'nobody'}
+          </p>
+        </div>
+      ) : (
+        r.wins.map((w) => {
+          const limit = limitName(w.result.base)
+          const concealed = w.hand.filter((t) => t !== w.winTile).sort((a, b) => a - b)
+          return (
+            <div className="result-block" key={w.seat}>
+              <h3>
+                {name(w.seat)} — {r.type === 'tsumo' ? <TermLink id="tsumo" /> : <TermLink id="ron" />}
+                {w.from !== null && <> from {name(w.from)}</>}
+              </h3>
+              <div className="result-hand">
+                <span className="tile-row">
+                  {concealed.map((t) => (
+                    <Tile key={t} id={t} small showNumber={numbers} />
+                  ))}
+                  <span className="tile-gap" />
+                  <Tile id={w.winTile} small marked="best" showNumber={numbers} />
+                </span>
+                {w.melds.map((m, i) => (
+                  <MeldView key={i} meld={m} small />
+                ))}
+              </div>
+              <ul className="yaku-list">
+                {w.result.yaku.map((y) => (
+                  <li key={y.id}>
+                    <TermLink id={`yaku:${y.id}`} />
+                    <span className="han">{w.result.yakuman ? '役満' : `${y.han} 翻`}</span>
+                  </li>
+                ))}
+                {w.result.dora > 0 && (
+                  <li>
+                    <TermLink id="dora" />
+                    <span className="han">{w.result.dora} 翻</span>
+                  </li>
+                )}
+                {w.result.aka > 0 && (
+                  <li>
+                    <TermLink id="akadora" />
+                    <span className="han">{w.result.aka} 翻</span>
+                  </li>
+                )}
+                {w.result.ura > 0 && (
+                  <li>
+                    <TermLink id="uradora" />
+                    <span className="han">{w.result.ura} 翻</span>
+                  </li>
+                )}
+              </ul>
+              <p className="result-total">
+                {w.result.yakuman ? (
+                  <b>役満 yakuman</b>
+                ) : (
+                  <>
+                    <b>
+                      {w.result.han} 翻 {w.result.fu} 符
+                    </b>{' '}
+                    ({w.result.han} han {w.result.fu} fu)
+                    {limit && (
+                      <>
+                        {' '}
+                        · <span lang="ja">{limit.jp}</span> <i>{limit.romaji}</i>
+                      </>
+                    )}
+                  </>
+                )}{' '}
+                · <b>{w.payment.total.toLocaleString('en-US')}</b> points
+              </p>
+            </div>
+          )
+        })
+      )}
+      {r.uraIndicators.length > 0 && (
+        <p className="result-ura">
+          <TermLink id="uradora" /> indicators:{' '}
+          <span className="tile-row">
+            {r.uraIndicators.map((t) => (
+              <Tile key={t} id={t} small showNumber={numbers} />
+            ))}
+          </span>
+        </p>
+      )}
+      <div className="result-deltas">
+        {r.deltas.map((d, s) => (
+          <span key={s} className={`delta${d > 0 ? ' delta-up' : d < 0 ? ' delta-down' : ''}`}>
+            {name(s)} {d > 0 ? '+' : ''}
+            {d.toLocaleString('en-US')}
+          </span>
+        ))}
+      </div>
+      <div className="result-buttons">
+        <button type="button" className="btn btn-primary" onClick={() => game.nextHand()}>
+          Next hand
+        </button>
+        <button type="button" className="btn" onClick={() => game.replayHand()} title="Deal the same tiles again and try other choices">
+          Replay this hand
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function TableView({ game }: { game: Game }): ReactNode {
+  const round = game.round
+  return (
+    <div className="table-wrap">
+      <div className="table">
+        <Seat game={game} seat={(game.human + 2) % 4} />
+        <Seat game={game} seat={(game.human + 3) % 4} />
+        <Center game={game} />
+        <Seat game={game} seat={(game.human + 1) % 4} />
+        <Seat game={game} seat={game.human} />
+        {round.phase === 'end' && <Result game={game} />}
+      </div>
+      <Actions game={game} />
+      <Hand game={game} />
+    </div>
+  )
+}

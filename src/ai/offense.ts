@@ -21,7 +21,7 @@
 import { shanten, shantenStandard } from '../engine/shanten'
 import { type Kind, isHonor, isYaochuu } from '../engine/tiles'
 import { type Meld, type WinResult, type YakuId, basePoints, decompose, evaluateWin, payment } from '../engine/yaku'
-import { CALL_FACTOR, RIICHI_BONUS_HAN, RON_FACTOR, RON_TILE_BIAS } from './params'
+import { CALL_FACTOR, FOLD_WHEN_THREATENED, RIICHI_BONUS_HAN, RON_FACTOR, RON_TILE_BIAS } from './params'
 
 /** riichi: closed, will riichi when tenpai. dama: closed, stays silent. open: will call. */
 export type Mode = 'riichi' | 'dama' | 'open'
@@ -46,6 +46,8 @@ export interface Node {
   tp: Float64Array
   /** Expected riichi sticks (points) paid and not won back. */
   st: Float64Array
+  /** Expected points lost dealing in while the hand keeps going. */
+  rk: Float64Array
   /** Tenpai only. */
   waits: LeafWait[]
   furiten: boolean
@@ -74,6 +76,19 @@ export interface OffenseCtx {
   draws: number
   /** sigma[i]: chance that no opponent wins during go-around i (0 = the next one). */
   sigma: number[]
+  /** threat[i]: chance that an opponent newly becomes a threat during go-around i. */
+  threat: number[]
+  /** pushCost[i]: expected points lost by throwing one unchosen tile in go-around i. */
+  pushCost: number[]
+  /** The part of pushCost that comes from players who are already threats. */
+  baseCost: number
+  /** sigma and pushCost as they are once I am in riichi and the others are folding. */
+  riichiSigma: number[]
+  riichiPushCost: number[]
+  /** Riichi is being declared with this discard: the hand cannot fold. */
+  committed: boolean
+  /** Points for being tenpai at an exhaustive draw. */
+  tenpaiValue: number
   bakaze: Kind
   jikaze: Kind
   isDealer: boolean
@@ -98,6 +113,29 @@ export interface OffenseCtx {
 
 const sh = (ctx: OffenseCtx, counts: number[]): number =>
   ctx.fakeOpen || ctx.melds.length > 0 ? shantenStandard(counts, ctx.melds.length) : shanten(counts, 0)
+
+/**
+ * Chance of still being in the hand after the go-around that leaves `t` draws:
+ * no opponent wins, and a hand that is not tenpai is not scared off by a new threat.
+ */
+function survive(ctx: OffenseCtx, t: number, s: number): number {
+  const i = ctx.draws - t
+  const sigma = ctx.sigma[i] ?? 1
+  if (s <= 0) return sigma
+  return sigma * (1 - (ctx.threat[i] ?? 0) * FOLD_WHEN_THREATENED[Math.min(2, s)])
+}
+
+/**
+ * What one more discard costs a hand that is not tenpai. It can usually pick
+ * the safer of its tiles, and it only keeps going against a new threat as
+ * often as it does not fold.
+ */
+function stayCost(ctx: OffenseCtx, t: number, s: number): number {
+  const i = ctx.draws - t
+  const total = ctx.pushCost[i] ?? 0
+  const fresh = Math.max(0, total - ctx.baseCost)
+  return 0.6 * (ctx.baseCost + fresh * (1 - FOLD_WHEN_THREATENED[Math.min(2, s)]))
+}
 
 const effLive = (ctx: OffenseCtx, counts: number[], k: Kind): number =>
   ctx.live[k] - Math.max(0, counts[k] - ctx.root[k])
@@ -183,6 +221,7 @@ function emptyNode(s: number, draws: number): Node {
     h: new Float64Array(draws + 1),
     tp: new Float64Array(draws + 1),
     st: new Float64Array(draws + 1),
+    rk: new Float64Array(draws + 1),
     waits: [],
     furiten: false,
     yaku: new Map(),
@@ -243,25 +282,63 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
   const p = Math.min(0.9, pTsumo + pRon)
   node.q = p
   node.tp[0] = 1
+  // Two ways to sit on a tenpai. A: push every tile whatever happens. B: push
+  // only against the players who are threats already, and give up as soon as
+  // someone new attacks. A riichi hand has no B. At each point the hand takes
+  // whichever is worth more, or folds at once if neither is worth anything.
+  const riichi = ctx.mode === 'riichi'
+  const a = { f: 0, h: 0, tp: 1, rk: 0 }
+  const b = { f: 0, h: 0, tp: 1, rk: 0 }
   for (let t = 1; t <= T; t++) {
-    const s = ctx.sigma[T - t] ?? 1
-    node.f[t] = s * (p + (1 - p) * node.f[t - 1])
-    node.h[t] = s * (pv + (1 - p) * node.h[t - 1])
-    node.tp[t] = s * (1 - p) * node.tp[t - 1]
+    const i = T - t
+    const sigma = ctx.sigma[i] ?? 1
+    const sigmaA = riichi ? (ctx.riichiSigma[i] ?? 1) : sigma
+    const costA = riichi ? (ctx.riichiPushCost[i] ?? 0) : (ctx.pushCost[i] ?? 0)
+    const stepA = {
+      f: sigmaA * (p + (1 - p) * a.f),
+      h: sigmaA * (pv + (1 - p) * a.h),
+      tp: sigmaA * (1 - p) * a.tp,
+      rk: sigmaA * (1 - p) * (costA + a.rk),
+    }
+    const calm = sigma * (1 - (ctx.threat[i] ?? 0))
+    const stepB = {
+      f: calm * (p + (1 - p) * b.f),
+      h: calm * (pv + (1 - p) * b.h),
+      tp: calm * (1 - p) * b.tp,
+      rk: calm * (1 - p) * (ctx.baseCost + b.rk),
+    }
+    Object.assign(a, stepA)
+    Object.assign(b, stepB)
     // A riichi costs 1,000 that only a win brings back.
-    if (ctx.mode === 'riichi') node.st[t] = 1000 * (1 - node.f[t])
+    const stick = riichi ? 1000 * (1 - a.f) : 0
+    const netA = a.h + a.tp * ctx.tenpaiValue - a.rk - stick
+    const netB = riichi ? -Infinity : b.h + b.tp * ctx.tenpaiValue - b.rk
+    const pick = netA >= netB ? a : b
+    if (!ctx.committed && Math.max(netA, netB) < 0) continue // not worth sitting on: fold
+    node.f[t] = pick.f
+    node.h[t] = pick.h
+    node.tp[t] = pick.tp
+    node.rk[t] = pick.rk
+    node.st[t] = pick === a ? stick : 0
   }
   return node
+}
+
+function callFactor(k: Kind): number {
+  if (isHonor(k)) return CALL_FACTOR.honor
+  const n = k % 9
+  return n === 0 || n === 8 ? CALL_FACTOR.terminal : n === 1 || n === 7 ? CALL_FACTOR.edge : CALL_FACTOR.middle
 }
 
 /** Can tile `k`, just added to `counts`, be taken from a discard instead of drawn? */
 function callBoost(ctx: OffenseCtx, counts: number[], k: Kind): number {
   if (ctx.mode !== 'open') return 1
-  if (counts[k] >= 3) return 1 + 3 * CALL_FACTOR.pon
+  const f = callFactor(k)
+  if (counts[k] >= 3) return 1 + 3 * f
   if (k < 27) {
     const n = k % 9
     const has = (d: number): boolean => n + d >= 0 && n + d <= 8 && counts[k + d] > 0
-    if ((has(-2) && has(-1)) || (has(-1) && has(1)) || (has(1) && has(2))) return 1 + CALL_FACTOR.chii
+    if ((has(-2) && has(-1)) || (has(-1) && has(1)) || (has(1) && has(2))) return 1 + f
   }
   return 1
 }
@@ -301,7 +378,9 @@ function bestAfterDraw(ctx: OffenseCtx, counts: number[], target: number, depth:
       counts[x]--
       const node = evalNode(ctx, counts, depth)
       counts[x]++
-      if (!best || node.h[left] > best.h[left] || (node.h[left] === best.h[left] && node.ukeire > best.ukeire)) best = node
+      const v = net(ctx, node, left)
+      const w = best ? net(ctx, best, left) : -Infinity
+      if (!best || v > w || (v === w && node.ukeire > best.ukeire)) best = node
     }
     return best
   }
@@ -403,21 +482,30 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
       qTotal = 0.92
     }
     for (let t = 1; t <= T; t++) {
-      const sg = ctx.sigma[T - t] ?? 1
+      const sg = survive(ctx, t, s)
       let f = (1 - qTotal) * node.f[t - 1]
       let h = (1 - qTotal) * node.h[t - 1]
       let tp = (1 - qTotal) * node.tp[t - 1]
       let st = (1 - qTotal) * node.st[t - 1]
+      // Staying in the hand means throwing a tile this turn too.
+      let rk = stayCost(ctx, t, s) + (1 - qTotal) * node.rk[t - 1]
       for (const kid of kids) {
         f += kid.q * kid.child.f[t - 1]
         h += kid.q * kid.child.h[t - 1]
         tp += kid.q * kid.child.tp[t - 1]
         st += kid.q * kid.child.st[t - 1]
+        rk += kid.q * kid.child.rk[t - 1]
+      }
+      if (!ctx.committed && sg * (h + tp * ctx.tenpaiValue - rk - st) < 0) {
+        // Not worth carrying on from here: fold.
+        node.f[t] = node.h[t] = node.tp[t] = node.st[t] = node.rk[t] = 0
+        continue
       }
       node.f[t] = sg * f
       node.h[t] = sg * h
       node.tp[t] = sg * tp
       node.st[t] = sg * st
+      node.rk[t] = sg * rk
     }
   }
   fill()
@@ -429,8 +517,8 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
       const target = shantenStandard(counts, ctx.melds.length)
       const child = bestAfterDraw(ctx.pon, counts, target, depth + 1)
       counts[a.k]--
-      if (!child || child.h[left] <= node.h[left]) continue
-      const q = (a.n / ctx.unseen) * 3 * CALL_FACTOR.pon
+      if (!child || net(ctx.pon, child, left) <= net(ctx, node, left)) continue
+      const q = (a.n / ctx.unseen) * 3 * callFactor(a.k)
       kids.push({ q, n: 0, child })
       qTotal += q
       node.ponKinds.push(a.k)
@@ -458,11 +546,17 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
   return node
 }
 
+/** What a hand is worth with `t` draws left: winnings and tenpai payments less deal-ins and sticks. */
+export function net(ctx: OffenseCtx, node: Node, t: number): number {
+  return node.h[t] + node.tp[t] * ctx.tenpaiValue - node.rk[t] - node.st[t]
+}
+
 export interface Tegawari {
   f: Float64Array
   h: Float64Array
   tp: Float64Array
   st: Float64Array
+  rk: Float64Array
   /** Live tiles that improve the hand without lowering shanten. */
   tiles: number
   kinds: Kind[]
@@ -513,7 +607,7 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
       counts[sw.x]++
     }
     counts[b]--
-    if (best && best.h[horizon] > node.h[horizon] * 1.03 + 1) {
+    if (best && net(ctx, best, horizon) > net(ctx, node, horizon) * 1.03 + 1) {
       const q = n / ctx.unseen
       alts.push({ q, child: best })
       qAlt += q
@@ -526,6 +620,7 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
     h: new Float64Array(T + 1),
     tp: new Float64Array(T + 1),
     st: new Float64Array(T + 1),
+    rk: new Float64Array(T + 1),
     tiles,
     kinds,
   }
@@ -534,6 +629,7 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
     out.h.set(node.h)
     out.tp.set(node.tp)
     out.st.set(node.st)
+    out.rk.set(node.rk)
     out.tiles = 0
     out.kinds = []
     return out
@@ -541,22 +637,25 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
   const stay = Math.max(0, 1 - node.q - qAlt)
   out.tp[0] = node.tp[0]
   for (let t = 1; t <= T; t++) {
-    const sg = ctx.sigma[T - t] ?? 1
+    const sg = survive(ctx, t, s)
     // What the ordinary branches contribute, recovered from the node's own curves.
     let f = node.f[t] / sg - (1 - node.q) * node.f[t - 1] + stay * out.f[t - 1]
     let h = node.h[t] / sg - (1 - node.q) * node.h[t - 1] + stay * out.h[t - 1]
     let tp = node.tp[t] / sg - (1 - node.q) * node.tp[t - 1] + stay * out.tp[t - 1]
     let st = node.st[t] / sg - (1 - node.q) * node.st[t - 1] + stay * out.st[t - 1]
+    let rk = node.rk[t] / sg - (1 - node.q) * node.rk[t - 1] + stay * out.rk[t - 1]
     for (const a of alts) {
       f += a.q * a.child.f[t - 1]
       h += a.q * a.child.h[t - 1]
       tp += a.q * a.child.tp[t - 1]
       st += a.q * a.child.st[t - 1]
+      rk += a.q * a.child.rk[t - 1]
     }
-    out.f[t] = sg * f
-    out.h[t] = sg * h
+    out.f[t] = sg * Math.max(0, f)
+    out.h[t] = sg * Math.max(0, h)
     out.tp[t] = sg * Math.max(0, tp)
     out.st[t] = sg * Math.max(0, st)
+    out.rk[t] = sg * Math.max(0, rk)
   }
   return out
 }

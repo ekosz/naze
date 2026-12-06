@@ -19,7 +19,7 @@
  */
 
 import type { DiscardEntry } from '../engine/game'
-import { type Kind, isAka, isHonor, kindOf, kindStr, numOf, suitOf } from '../engine/tiles'
+import { type Kind, isAka, isHonor, kindOf, suitOf } from '../engine/tiles'
 import {
   DAMA_RON_VALUE,
   EARLY_DISCARD_COUNT,
@@ -49,7 +49,7 @@ export type SafetyId =
 
 export interface Safety {
   id: SafetyId
-  /** Short label such as "筋 suji 1" or "無筋 muji 4-5-6". */
+  /** Short label in explanation markup, such as "{{suji}} 1" or "{{muji}} 4-5-6". */
   label: string
   /** Which waits can still hit this tile, in words. */
   detail: string
@@ -329,20 +329,20 @@ export function waitModel(
 export function classify(view: View, threat: Threat, k: Kind): Safety {
   const live = view.live
   if (threat.genbutsu[k]) {
-    return { id: 'genbutsu', label: '現物 genbutsu', detail: 'they discarded it or let it pass, so they cannot win on it', oneChance: false }
+    return { id: 'genbutsu', label: '{{genbutsu}}', detail: 'they discarded it or let it pass, so they cannot win on it', oneChance: false }
   }
   if (isHonor(k)) {
     // `live` already excludes my own copies.
     if (live[k] === 0) {
-      return { id: 'dead-honor', label: 'last copy', detail: 'every other copy is visible; only 国士無双 kokushi could win on it', oneChance: false }
+      return { id: 'dead-honor', label: 'the last copy of an honor', detail: 'every other copy is visible, so only {{yaku:kokushi}} could win on it', oneChance: false }
     }
     if (live[k] === 1) {
-      return { id: 'honor', label: '字牌 jihai, one copy unseen', detail: 'only a 単騎 tanki (single-tile) wait can hit it', oneChance: false }
+      return { id: 'honor', label: 'an honor with one copy unseen', detail: 'only a {{tanki}} (single-tile) wait can hit it', oneChance: false }
     }
     if (live[k] === 2) {
-      return { id: 'honor', label: '字牌 jihai, two copies unseen', detail: 'a 双碰 shanpon or 単騎 tanki wait can hit it', oneChance: false }
+      return { id: 'honor', label: 'an honor with two copies unseen', detail: 'a {{shanpon}} or {{tanki}} wait can hit it', oneChance: false }
     }
-    return { id: 'honor', label: '生牌 shonpai (unseen honor)', detail: 'nobody has shown one, so a pair of them may be waiting', oneChance: false }
+    return { id: 'honor', label: '{{shonpai}} (an honor nobody has shown)', detail: 'a pair of them may be waiting ({{shanpon}})', oneChance: false }
   }
   const base = suitOf(k) * 9
   const n = k - base // 0..8
@@ -352,10 +352,6 @@ export function classify(view: View, threat: Threat, k: Kind): Safety {
   const sides: { status: 'live' | 'suji' | 'kabe'; one: boolean }[] = []
   const side = (a: number, b: number, partner: number): void => {
     // a, b: the two tiles they would hold; partner: the other tile that shape waits on
-    if (partner < 0 || partner > 8) {
-      // 12 waiting on 3, or 89 waiting on 7: a penchan, not a ryanmen
-      return
-    }
     if (threat.genbutsu[base + partner]) sides.push({ status: 'suji', one: false })
     else if (live[base + a] === 0 || live[base + b] === 0) sides.push({ status: 'kabe', one: false })
     else sides.push({ status: 'live', one: live[base + a] === 1 || live[base + b] === 1 })
@@ -364,28 +360,24 @@ export function classify(view: View, threat: Threat, k: Kind): Safety {
   if (n <= 5) side(n + 1, n + 2, n + 3)
   const liveSides = sides.filter((s) => s.status === 'live')
   const oneChance = liveSides.length > 0 && liveSides.every((s) => s.one)
-  const other = 'only 嵌張 kanchan, 辺張 penchan, 双碰 shanpon or 単騎 tanki waits can hit it'
+  const other = 'only {{kanchan}}, {{penchan}}, {{shanpon}} or {{tanki}} waits can hit it'
   if (liveSides.length === 0) {
     const allKabe = sides.length > 0 && sides.every((s) => s.status === 'kabe')
-    if (allKabe) return { id: 'kabe', label: `壁 kabe (no-chance) ${num}`, detail: `the tiles a 両面 ryanmen would need are all visible; ${other}`, oneChance: false }
-    if (group === '4-5-6') return { id: 'nakasuji', label: `中筋 nakasuji ${num}`, detail: `both ryanmen that wait on it are ruled out by their discards; ${other}`, oneChance: false }
-    return { id: 'suji', label: `筋 suji ${num}`, detail: `the ryanmen that waits on it would be フリテン furiten; ${other}`, oneChance: false }
+    if (allKabe) return { id: 'kabe', label: `{{kabe}} (no-chance) ${num}`, detail: `the tiles a {{ryanmen}} would need are all visible; ${other}`, oneChance: false }
+    if (group === '4-5-6') return { id: 'nakasuji', label: `{{nakasuji}} ${num}`, detail: `both ryanmen that wait on it are ruled out; ${other}`, oneChance: false }
+    return { id: 'suji', label: `{{suji}} ${num}`, detail: `the {{ryanmen}} that waits on it would be {{furiten}}; ${other}`, oneChance: false }
   }
   if (sides.length === 2 && liveSides.length === 1) {
-    return { id: 'katasuji', label: `片筋 katasuji ${num}`, detail: 'one of the two ryanmen that wait on it is ruled out, the other is still possible', oneChance }
+    return { id: 'katasuji', label: `{{katasuji}} ${num}`, detail: 'one of the two ryanmen that wait on it is ruled out, the other is still possible', oneChance }
   }
   return {
     id: 'muji',
-    label: `無筋 muji ${group}${oneChance ? ' (one-chance)' : ''}`,
+    label: `{{muji}} ${group}${oneChance ? ' ({{one-chance}})' : ''}`,
     detail:
       group === '4-5-6'
-        ? 'two different ryanmen can wait on it, plus kanchan and pair waits'
-        : 'a ryanmen can wait on it, plus kanchan and pair waits',
+        ? 'two different {{ryanmen}} can wait on it, plus {{kanchan}} and pair waits'
+        : 'a {{ryanmen}} can wait on it, plus {{kanchan}} and pair waits',
     oneChance,
   }
 }
 
-/** Convenience for messages: "5p". */
-export const tileName = (k: Kind): string => kindStr(k)
-
-export { numOf }

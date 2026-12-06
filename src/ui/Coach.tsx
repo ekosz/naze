@@ -1,0 +1,314 @@
+import { type ReactNode, useMemo } from 'react'
+import { countBlocks, parseBlocks } from '../ai/blocks'
+import { assessThreats } from '../ai/danger'
+import type { CallAnalysis, TurnAnalysis } from '../ai/evaluate'
+import { termsIn } from '../ai/explain'
+import type { GradeId } from '../ai/params'
+import { makeView, relativeSeat } from '../ai/view'
+import { shanten } from '../engine/shanten'
+import { countsOfTiles, kindStr } from '../engine/tiles'
+import type { Decision, Game } from './game'
+import { Markup, TermLink, TileRow } from './Markup'
+
+export const GRADE_LABEL: Record<GradeId, string> = {
+  best: 'Best',
+  good: 'Good',
+  inaccuracy: 'Inaccuracy',
+  mistake: 'Mistake',
+  blunder: 'Blunder',
+}
+
+const SHANTEN_NAMES: [string, string][] = [
+  ['聴牌', 'tenpai'],
+  ['一向聴', 'iishanten'],
+  ['二向聴', 'ryanshanten'],
+  ['三向聴', 'sanshanten'],
+  ['四向聴', 'suushanten'],
+  ['五向聴', 'uushanten'],
+  ['六向聴', 'roushanten'],
+]
+
+const pct = (x: number): string => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`
+const pts = (x: number): string => (Math.round(x / 10) * 10).toLocaleString('en-US')
+
+function TurnNumbers({ a, d }: { a: TurnAnalysis; d: Decision }): ReactNode {
+  const rows = a.candidates.slice(0, 8)
+  const chosen = d.chosenCandidate
+  if (chosen && !rows.includes(chosen)) rows.push(chosen)
+  return (
+    <table className="numbers">
+      <thead>
+        <tr>
+          <th>Discard</th>
+          <th title="向聴 shanten after the discard">向聴</th>
+          <th title="受け入れ ukeire: live tiles that improve the hand">受入</th>
+          <th title="Chance the hand wins">Win</th>
+          <th title="Average points when it wins">Value</th>
+          <th title="Chance this tile deals in right now">Deal-in</th>
+          <th title="Expected points given up against the best move">Lost</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((c) => (
+          <tr key={`${c.tile}${c.riichi}`} className={c === chosen ? 'row-chosen' : c === a.best ? 'row-best' : ''}>
+            <td>
+              <TileRow notation={c.aka ? `0${kindStr(c.kind)[1]}` : kindStr(c.kind)} />
+              {c.riichi && <span className="tag">立直</span>}
+              {c.plan === 'fold' && <span className="tag tag-fold">fold</span>}
+            </td>
+            <td>{c.shanten}</td>
+            <td>{c.ukeire}</td>
+            <td>{pct(c.winProb)}</td>
+            <td>{pts(c.winPoints)}</td>
+            <td>{pct(c.dealIn)}</td>
+            <td>{c.loss < 1 ? '—' : pts(c.loss)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function CallNumbers({ a, d }: { a: CallAnalysis; d: Decision }): ReactNode {
+  return (
+    <table className="numbers">
+      <thead>
+        <tr>
+          <th>Answer</th>
+          <th title="向聴 shanten afterwards">向聴</th>
+          <th title="受け入れ ukeire">受入</th>
+          <th>Win</th>
+          <th>Value</th>
+          <th>Lost</th>
+        </tr>
+      </thead>
+      <tbody>
+        {a.choices.map((c, i) => (
+          <tr key={i} className={c === d.chosenChoice ? 'row-chosen' : c === a.best ? 'row-best' : ''}>
+            <td>
+              {c.action === 'pass' ? 'Pass' : c.action === 'ron' ? 'ロン ron' : c.action === 'pon' ? 'ポン pon' : c.action === 'chii' ? 'チー chii' : 'カン kan'}{' '}
+              {c.tiles.length > 0 && <TileRow notation={c.tiles.map((t) => kindStr(t >> 2)).join('')} />}
+              {c.follow && (
+                <>
+                  {' '}→ <TileRow notation={kindStr(c.follow.kind)} />
+                </>
+              )}
+            </td>
+            <td>{c.action === 'ron' ? '' : c.shanten}</td>
+            <td>{c.action === 'ron' ? '' : c.ukeire}</td>
+            <td>{c.action === 'ron' ? '' : pct(c.winProb)}</td>
+            <td>{c.action === 'ron' ? '' : pts(c.winPoints)}</td>
+            <td>{c.loss < 1 ? '—' : pts(c.loss)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function ReviewCard({ game }: { game: Game }): ReactNode {
+  const review = game.review
+  if (!review) return null
+  const d = review.decision
+  const e = d.explanation
+  const terms = termsIn(e).filter((id) => !id.startsWith('yaku:'))
+  return (
+    <section className={`card review grade-${e.grade}`}>
+      <div className="review-head">
+        <span className={`badge badge-${e.grade}`}>{GRADE_LABEL[e.grade]}</span>
+        <span className="review-played">
+          You: <Markup text={d.chosen} />
+          {e.grade !== 'best' && (
+            <>
+              {' '}
+              · Best: <Markup text={d.best} />
+            </>
+          )}
+        </span>
+        {!review.needsAnswer && (
+          <button type="button" className="icon-btn" onClick={() => game.dismissReview()} aria-label="Close">
+            ×
+          </button>
+        )}
+      </div>
+      <p className="review-headline">
+        <Markup text={e.headline} />
+      </p>
+      {e.points.map((p, i) => (
+        <div className="point" key={i}>
+          <h4>
+            <Markup text={p.title} />
+          </h4>
+          <p>
+            <Markup text={p.text} />
+          </p>
+        </div>
+      ))}
+      {review.needsAnswer && (
+        <div className="review-buttons">
+          <button type="button" className="btn btn-primary" onClick={() => game.retry()}>
+            Take it back
+          </button>
+          <button type="button" className="btn" onClick={() => game.playBest()}>
+            Play the best move
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={() => game.keep()}>
+            Play mine anyway
+          </button>
+        </div>
+      )}
+      {terms.length > 0 && (
+        <div className="concepts">
+          <span className="concepts-label">Concepts</span>
+          {terms.map((id) => (
+            <TermLink key={id} id={id} />
+          ))}
+        </div>
+      )}
+      <details className="numbers-wrap">
+        <summary>The numbers</summary>
+        {d.turnAnalysis && <TurnNumbers a={d.turnAnalysis} d={d} />}
+        {d.callAnalysis && <CallNumbers a={d.callAnalysis} d={d} />}
+        <p className="fine">
+          Win and value come from looking ahead through every tile that improves the hand; deal-in from counting the waits each opponent can still have. See “How it works”.
+        </p>
+      </details>
+    </section>
+  )
+}
+
+function hintText(game: Game): string | null {
+  const p = game.pendingTurn
+  const a = p?.analysis
+  if (!p || !a) return null
+  if (p.opts.canTsumo) return 'Look again at the tile you drew: your hand is complete.'
+  const best = a.best
+  const threatened = a.threats.some((t) => t.kind === 'riichi' || t.tenpai >= 0.4)
+  if (best.plan === 'fold') return 'Someone is attacking and your hand is a long way from winning. Which of your tiles can they not win on? ({{genbutsu}}, {{suji}}, {{oshihiki}})'
+  if (threatened) return 'Someone is attacking, but weigh that against how close and how valuable your own hand is ({{oshihiki}}).'
+  if (best.riichi) return 'You can be {{tenpai}} this turn. Is there any reason not to declare {{riichi}}?'
+  if (best.shanten === 0) return 'You can be {{tenpai}} this turn. Compare {{riichi}} with staying {{dama}}.'
+  if (countBlocks(parseBlocks(a.view.counts)) >= 6) return 'Count your blocks: you have six and only need five ({{five-block}}). Which one is weakest?'
+  return 'Which tile adds least to your {{ukeire}}? Look for a {{koritsuhai}} (isolated tile) or the weakest block, and check what it would cost in hand value.'
+}
+
+function Situation({ game }: { game: Game }): ReactNode {
+  const round = game.round
+  const version = game.version
+  const info = useMemo(() => {
+    const obs = round.observe(game.human)
+    const view = makeView(obs)
+    const threats = assessThreats(view)
+    const hand = obs.hand
+    let s: number
+    if (hand.length % 3 === 2) {
+      const counts = countsOfTiles(hand)
+      s = 9
+      for (const t of hand) {
+        counts[t >> 2]--
+        s = Math.min(s, shanten(counts, view.meldCount))
+        counts[t >> 2]++
+      }
+    } else s = shanten(countsOfTiles(hand), view.meldCount)
+    return { view, threats, s }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [round, version, game.human])
+  const name = SHANTEN_NAMES[Math.max(0, Math.min(6, info.s))]
+  const threats = info.threats.filter((t) => t.kind === 'riichi' || t.tenpai >= 0.2)
+  const hint = hintText(game)
+  const p = game.pendingTurn
+  return (
+    <section className="card">
+      <h3 className="card-title">Your hand</h3>
+      <p className="situation-line">
+        <TermLink id={info.s <= 0 ? 'tenpai' : info.s === 1 ? 'iishanten' : 'shanten'} text={`${name[0]} ${name[1]}`} />
+        <span className="muted">
+          {' '}
+          · <TermLink id="jun" text={`${info.view.turn} 巡目`} /> (turn {info.view.turn}) · {round.wall.length} tiles left
+        </span>
+      </p>
+      {threats.length > 0 && (
+        <ul className="threats">
+          {threats.map((t) => {
+            const rel = relativeSeat(game.human, t.seat)
+            return (
+              <li key={t.seat} className={t.kind === 'riichi' ? 'threat-riichi' : ''}>
+                <b>
+                  <span lang="ja">{rel.jp}</span> <i>{rel.romaji}</i>
+                </b>{' '}
+                {t.kind === 'riichi' ? (
+                  <>
+                    <TermLink id="riichi" />: a deal-in costs about {pts(t.value)}
+                  </>
+                ) : (
+                  <>
+                    tenpai about {pct(t.tenpai)}, worth about {pts(t.value)}
+                  </>
+                )}
+                {t.notes.length > 0 && <span className="muted"> ({t.notes.join('; ')})</span>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {p && !game.review?.needsAnswer && (
+        <div className="hint">
+          {p.hint === 0 ? (
+            <button type="button" className="btn btn-quiet" onClick={() => game.moreHint()}>
+              Hint
+            </button>
+          ) : (
+            <>
+              <p>
+                <Markup text={hint ?? 'Thinking…'} />
+              </p>
+              {p.hint === 1 ? (
+                <button type="button" className="btn btn-quiet" onClick={() => game.moreHint()}>
+                  Show me the tile
+                </button>
+              ) : (
+                <p className="muted">The suggested tile is outlined in your hand.</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function DecisionList({ game }: { game: Game }): ReactNode {
+  if (game.decisions.length === 0) return null
+  const lost = game.decisions.reduce((s, d) => s + d.loss, 0)
+  return (
+    <section className="card">
+      <h3 className="card-title">This hand</h3>
+      <div className="decisions">
+        {game.decisions.map((d) => (
+          <button
+            type="button"
+            key={d.id}
+            className={`decision badge-${d.grade}${game.review?.decision === d ? ' decision-open' : ''}`}
+            onClick={() => game.showDecision(d)}
+            title={`Turn ${d.turn}: ${GRADE_LABEL[d.grade]}`}
+          >
+            {d.turn}
+          </button>
+        ))}
+      </div>
+      <p className="muted">
+        {game.decisions.length} decisions, about {pts(lost)} points of expected value given up. Select one to read it again.
+      </p>
+    </section>
+  )
+}
+
+export function Coach({ game }: { game: Game }): ReactNode {
+  return (
+    <aside className="coach">
+      <ReviewCard game={game} />
+      <Situation game={game} />
+      <DecisionList game={game} />
+    </aside>
+  )
+}

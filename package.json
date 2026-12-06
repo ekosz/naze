@@ -10,7 +10,12 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "naze": "tsx scripts/naze.ts",
+    "arena": "scripts/arena-parallel.sh",
+    "calibrate": "tsx scripts/calibrate.ts",
+    "selfplay": "tsx scripts/selfplay.ts",
+    "try": "tsx scripts/try.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

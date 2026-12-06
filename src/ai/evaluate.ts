@@ -25,12 +25,16 @@ import { type Mode, type Node, type OffenseCtx, beamFor, evalNode, withTegawari 
 import {
   GRADES,
   type GradeId,
-  MENZEN_TENPAI_CDF,
   OPP_TSUMO_SHARE,
   OPP_WIN_HAZARD,
+  RIICHI_BY_TURN,
   RIICHI_INTIMIDATION,
+  RIICHI_SLOWS_OTHERS,
+  STEP_BACK_DISCOUNT,
   TENPAI_AT_DRAW_VALUE,
   TENPAI_BY_MELDS,
+  TENPAI_BY_TURN,
+  TUNING,
   threatSoon,
 } from './params'
 import { type View, makeView } from './view'
@@ -101,6 +105,12 @@ interface OpponentCurve {
   sigma: number[]
   /** tsumoCost[i]: points I expect to lose in go-around i to an opponent's tsumo. */
   tsumoCost: number[]
+  /** threat[i]: chance that an opponent newly becomes a threat during go-around i. */
+  threat: number[]
+  /** pushCost[i]: expected points lost by throwing one unchosen tile in go-around i. */
+  pushCost: number[]
+  /** The part of pushCost due to players who are threats already. */
+  baseCost: number
 }
 
 const curveCache = new WeakMap<Threat[], Map<string, OpponentCurve>>()
@@ -117,43 +127,61 @@ function opponentCurve(view: View, threats: Threat[], draws: number, iRiichi: bo
   if (hit) return hit
   const sigma: number[] = []
   const tsumoCost: number[] = []
+  const threat: number[] = []
+  /** Chance this opponent is tenpai `i` go-arounds from now. */
+  const slow = iRiichi ? RIICHI_SLOWS_OTHERS : 1
+  const tenpaiAt = (t: Threat, i: number): number => {
+    const turn = Math.min(19, view.obs.discards[t.seat].length + i)
+    if (t.kind === 'riichi') return 1
+    if (t.kind === 'open') {
+      const melds = Math.min(3, view.obs.melds[t.seat].filter((m) => m.type !== 'ankan').length)
+      return t.tenpai + slow * Math.max(0, TENPAI_BY_MELDS[melds][Math.min(17, turn)] - t.tenpai)
+    }
+    const now = TENPAI_BY_TURN[Math.min(19, view.obs.discards[t.seat].length)]
+    return Math.min(1, t.tenpai + (slow * (TENPAI_BY_TURN[turn] - now)) / Math.max(0.2, 1 - now))
+  }
+  // How dangerous a tile drawn at random is to each opponent, if they are tenpai.
+  const blind = threats.map((t) => {
+    let hit = 0
+    for (let k = 0; k < 34; k++) hit += (view.live[k] / view.unseen) * t.hit[k] * (1 + 0.45 * view.doraValue[k])
+    return hit * t.value
+  })
+  const pushCost: number[] = []
+  const baseCost = threats.reduce((sum, t, n) => sum + (t.kind === 'quiet' ? 0 : t.tenpai * blind[n]), 0)
   for (let i = 0; i < Math.max(1, draws); i++) {
     let s = 1
     let cost = 0
+    let calm = 1
+    let push = 0
+    threats.forEach((t, n) => {
+      push += tenpaiAt(t, i) * blind[n]
+    })
+    pushCost.push(push)
     for (const t of threats) {
-      let tenpai: number
-      let hazard: number
-      const turn = Math.min(19, view.obs.discards[t.seat].length + i)
-      if (t.kind === 'riichi') {
-        tenpai = 1
-        hazard = OPP_WIN_HAZARD.riichi
-      } else if (t.kind === 'open') {
-        const melds = Math.min(3, view.obs.melds[t.seat].filter((m) => m.type !== 'ankan').length)
-        tenpai = TENPAI_BY_MELDS[melds][Math.min(17, turn)]
-        hazard = OPP_WIN_HAZARD.open
-      } else {
-        const now = MENZEN_TENPAI_CDF[Math.min(19, view.obs.discards[t.seat].length)]
-        const then = MENZEN_TENPAI_CDF[turn]
-        tenpai = t.tenpai + (then - now) / Math.max(0.2, 1 - now)
-        hazard = OPP_WIN_HAZARD.quiet
-      }
+      const tenpai = tenpaiAt(t, i)
+      let hazard = t.kind === 'riichi' ? OPP_WIN_HAZARD.riichi : t.kind === 'open' ? OPP_WIN_HAZARD.open : OPP_WIN_HAZARD.quiet
       if (iRiichi && t.kind !== 'riichi') hazard *= RIICHI_INTIMIDATION
-      const win = Math.min(1, tenpai) * hazard
+      const win = tenpai * hazard
       s *= 1 - win
       // A tsumo is paid by everyone: half by the dealer, a quarter by each other player.
       const share = t.isDealer ? 1 / 3 : view.isDealer ? 0.5 : 0.25
       cost += win * OPP_TSUMO_SHARE * share * t.value * 1.15
+      // Someone who was not a visible threat becomes one during this go-around:
+      // a closed hand declares riichi, or an open hand reaches tenpai.
+      if (t.kind === 'quiet') {
+        const turn = Math.min(18, view.obs.discards[t.seat].length + i)
+        calm *= 1 - (RIICHI_BY_TURN[turn + 1] - RIICHI_BY_TURN[turn]) / (1 - RIICHI_BY_TURN[turn])
+      } else if (t.kind === 'open') {
+        calm *= 1 - Math.max(0, tenpaiAt(t, i + 1) - tenpai) / Math.max(0.05, 1 - tenpai)
+      }
     }
     sigma.push(s)
     tsumoCost.push(cost)
+    threat.push(1 - calm)
   }
-  const curve = { sigma, tsumoCost }
+  const curve = { sigma, tsumoCost, threat, pushCost, baseCost }
   byKey.set(key, curve)
   return curve
-}
-
-function sigmaFor(view: View, threats: Threat[], draws: number, iRiichi: boolean): number[] {
-  return opponentCurve(view, threats, draws, iRiichi).sigma
 }
 
 interface PlanEval {
@@ -195,11 +223,12 @@ function makeCtx(
   mode: Mode,
   fakeOpen: boolean,
   aka: number,
-  sigma: number[],
+  curve: OpponentCurve,
   beam: number[],
   cacheKey: string,
 ): OffenseCtx {
   const { view } = setup
+  const riichiCurve = opponentCurve(view, setup.threats, setup.draws, true)
   let cache = setup.caches.get(cacheKey)
   if (!cache) {
     cache = new Map()
@@ -213,7 +242,14 @@ function makeCtx(
     mode,
     fakeOpen,
     draws: setup.draws,
-    sigma,
+    sigma: curve.sigma,
+    threat: curve.threat,
+    pushCost: curve.pushCost,
+    baseCost: curve.baseCost,
+    riichiSigma: riichiCurve.sigma,
+    riichiPushCost: riichiCurve.pushCost,
+    committed: false,
+    tenpaiValue: TENPAI_AT_DRAW_VALUE,
     bakaze: view.bakaze,
     jikaze: view.jikaze,
     isDealer: view.isDealer,
@@ -250,7 +286,7 @@ function openPlanViable(view: View, counts: number[]): boolean {
 }
 
 function planValue(node: Node, draws: number): number {
-  return node.h[draws] + node.tp[draws] * TENPAI_AT_DRAW_VALUE
+  return node.h[draws] + node.tp[draws] * TENPAI_AT_DRAW_VALUE - node.st[draws] - node.rk[draws]
 }
 
 /** Evaluate a 13-tile hand under each sensible plan and keep the best. */
@@ -265,24 +301,22 @@ function evalPlans(
   const sClosed = open ? shantenStandard(counts, melds.length) : shanten(counts, melds.length)
   const beam = beamFor(sClosed, opts.narrow)
   if (open) {
-    const sigma = sigmaFor(view, threats, draws, false)
-    const ctx = makeCtx(setup, 'open', false, aka, sigma, beam, `open:${aka}`)
+    const ctx = makeCtx(setup, 'open', false, aka, opponentCurve(view, threats, draws, false), beam, `open:${aka}`)
     const node = evalNode(ctx, counts, 0)
     return { node, ctx, mode: 'open', wantsToCall: false, score: planValue(node, draws) }
   }
   if (sClosed === 0 && !opts.riichiNow) {
     // Tenpai and staying silent.
-    const sigma = sigmaFor(view, threats, draws, false)
-    const ctx = makeCtx(setup, 'dama', false, aka, sigma, beam, `dama:${aka}`)
+    const ctx = makeCtx(setup, 'dama', false, aka, opponentCurve(view, threats, draws, false), beam, `dama:${aka}`)
     const node = evalNode(ctx, counts, 0)
     return { node, ctx, mode: 'dama', wantsToCall: false, score: planValue(node, draws) }
   }
   const closedMode: Mode = opts.allowRiichiLater || opts.riichiNow ? 'riichi' : 'dama'
-  const sigma = sigmaFor(view, threats, draws, opts.riichiNow)
-  const ctx = makeCtx(setup, closedMode, false, aka, sigma, beam, `${closedMode}:${aka}:${opts.riichiNow ? 1 : 0}`)
+  const ctx = makeCtx(setup, closedMode, false, aka, opponentCurve(view, threats, draws, opts.riichiNow), beam, `${closedMode}:${aka}:${opts.riichiNow ? 1 : 0}`)
+  ctx.committed = opts.riichiNow
   const sOpen = shantenStandard(counts, 0)
   const openCtx = (): OffenseCtx =>
-    makeCtx(setup, 'open', true, aka, sigmaFor(view, threats, draws, false), beamFor(sOpen, opts.narrow), `fake:${aka}`)
+    makeCtx(setup, 'open', true, aka, opponentCurve(view, threats, draws, false), beamFor(sOpen, opts.narrow), `fake:${aka}`)
   if (!opts.riichiNow && sClosed > 0) {
     // Staying closed still allows a pon of a yakuhai pair.
     ctx.pon = openCtx()
@@ -324,38 +358,22 @@ function riskCost(view: View, threats: Threat[], k: Kind): number {
   return cost
 }
 
-/** Average cost and deal-in chance of throwing a random unseen tile: what pushing costs per turn. */
-function averageDrawRisk(view: View, threats: Threat[]): { cost: number; prob: number } {
-  let cost = 0
-  let prob = 0
-  for (let k = 0; k < 34; k++) {
-    if (view.live[k] === 0) continue
-    const share = view.live[k] / view.unseen
-    cost += share * riskCost(view, threats, k)
-    let safe = 1
-    for (const t of threats) safe *= 1 - t.risk[k]
-    prob += share * (1 - safe)
-  }
-  return { cost, prob }
-}
-
 /**
- * If I keep pushing, the hand goes on until I win, an opponent wins, I deal in,
- * or the wall runs out. Returns how many more tiles I expect to throw, and the
- * points I expect to lose to opponents' tsumo along the way.
+ * Points lost to opponents' tsumo while I stay in the hand: it ends sooner
+ * than a folded hand does, because I may win or deal in first.
  */
-function pushOutlook(curve: OpponentCurve, draws: number, winProb: number, dealIn: number): { pushes: number; tsumoLoss: number } {
-  // Constant per-turn chance of winning that adds up to the hand's win probability.
-  const win = 1 - (1 - Math.min(0.95, winProb)) ** (1 / Math.max(1, draws))
+function pushTsumoLoss(curve: OpponentCurve, draws: number, winProb: number, dealInLater: number): number {
+  // Constant per-turn chances that add up to the hand's totals.
+  const n = Math.max(1, draws)
+  const win = 1 - (1 - Math.min(0.95, winProb)) ** (1 / n)
+  const dealIn = 1 - (1 - Math.min(0.9, dealInLater)) ** (1 / n)
   let alive = 1
-  let pushes = 0
-  let tsumoLoss = 0
+  let loss = 0
   for (let t = 0; t < draws; t++) {
-    tsumoLoss += alive * (curve.tsumoCost[t] ?? 0)
+    loss += alive * (curve.tsumoCost[t] ?? 0)
     alive *= (curve.sigma[t] ?? 1) * (1 - win) * (1 - dealIn)
-    if (t < draws - 1) pushes += alive
   }
-  return { pushes, tsumoLoss }
+  return loss
 }
 
 /** Points lost to opponents' tsumo if I fold and the hand runs its course. */
@@ -447,6 +465,8 @@ interface BuildArgs {
   akaAfter: number
   /** I am already in riichi (no choice, no fold). */
   locked: boolean
+  /** How many shanten this discard gives up against the best available. */
+  stepsBack: number
 }
 
 function buildCandidate(a: BuildArgs): Candidate {
@@ -460,6 +480,7 @@ function buildCandidate(a: BuildArgs): Candidate {
   let attack = node.h[draws]
   let tenpaiAtDraw = node.tp[draws]
   let stick = node.st[draws]
+  let futureRisk = node.rk[draws]
   // 手変わり tegawari: draws that improve the hand without lowering shanten.
   let flex = 0
   let flexTiles = 0
@@ -473,15 +494,22 @@ function buildCandidate(a: BuildArgs): Candidate {
     attack = teg.h[draws]
     tenpaiAtDraw = teg.tp[draws]
     stick = teg.st[draws]
+    futureRisk = teg.rk[draws]
+  }
+  if (a.stepsBack > 0) {
+    const keep = STEP_BACK_DISCOUNT[Math.min(8, node.shanten)] ** a.stepsBack
+    winProb *= keep
+    attack *= keep
+    tenpaiAtDraw *= keep
+    stick *= keep
+    futureRisk *= keep
   }
   const risk = riskOf(view, threats, k, isAka(a.tile))
 
   // Pushing on: every later discard is a tile I did not choose.
   const curve = opponentCurve(view, threats, draws, a.riichi)
-  const drawRisk = averageDrawRisk(view, threats)
-  const outlook = pushOutlook(curve, draws, winProb, drawRisk.prob * (committed ? 1 : 0.6))
-  const futureRisk = outlook.pushes * drawRisk.cost * (committed ? 1 : 0.6)
-  const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - stick - outlook.tsumoLoss
+  const dealInLater = futureRisk / Math.max(1, threats.reduce((m, t) => Math.max(m, t.value), 0))
+  const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - stick - pushTsumoLoss(curve, draws, winProb, dealInLater)
 
   // Folding: I need a safe tile for about half the remaining turns (the rest I draw one).
   const hand: Kind[] = []
@@ -495,7 +523,10 @@ function buildCandidate(a: BuildArgs): Candidate {
   const reserveCost = committed ? 0 : threatSoon(view.turn) * (1 - existing) * reserve.danger * avgValue
 
   const canFold = !committed
-  const tail = canFold ? Math.max(pushValue, foldValue) : pushValue
+  // The lookahead itself may have decided the hand is not worth carrying on with.
+  const gaveUp = canFold && attack <= 0 && tenpaiAtDraw <= 0
+  const folding = canFold && (gaveUp || foldValue > pushValue)
+  const tail = folding ? foldValue : pushValue
   const ev = -risk.cost + (1 - risk.prob) * tail - reserveCost
 
   return {
@@ -505,7 +536,7 @@ function buildCandidate(a: BuildArgs): Candidate {
     riichi: a.riichi,
     mode: plan.mode,
     wantsToCall: plan.wantsToCall,
-    plan: canFold && foldValue > pushValue ? 'fold' : 'push',
+    plan: folding ? 'fold' : 'push',
     shanten: node.shanten,
     ukeire: node.ukeire,
     accept: node.accept,
@@ -578,25 +609,29 @@ export function analyzeTurn(obs: Observation, opts: TurnOptions): TurnAnalysis {
   const riichiKinds = new Set(opts.riichiDiscards.map(kindOf))
   const canRiichiLater = view.menzen && obs.scores[view.me] >= 1000
 
-  const build = (tile: TileId, i: number, tegawari: boolean): Candidate[] => {
+  const build = (tile: TileId, i: number, refine: boolean): Candidate[] => {
     const k = kindOf(tile)
     const kept = view.counts.slice()
     kept[k]--
     const akaAfter = view.akaInHand - (isAka(tile) ? 1 : 0)
-    const narrow = shantens[i] > minShanten
-    const base = { setup, counts: kept, tile, narrow, akaAfter, locked, allowRiichiLater: canRiichiLater, tegawari }
+    // A discard that goes back a shanten is first scored on a narrow tree, which
+    // flatters it a little; if that makes it a contender it is scored in full.
+    const back = shantens[i] > minShanten
+    const narrow = back && !refine
+    const tegawari = refine && !back
+    const base = { setup, counts: kept, tile, narrow, akaAfter, locked, allowRiichiLater: canRiichiLater, tegawari, stepsBack: shantens[i] - minShanten }
     if (riichiKinds.has(k)) return [buildCandidate({ ...base, riichi: true }), buildCandidate({ ...base, riichi: false })]
     return [buildCandidate({ ...base, riichi: false })]
   }
-  // First pass without tegawari; then refine the contenders, which is where it can matter.
+  // First pass on cheap settings; then refine the contenders, which is where it can matter.
   let cands: Candidate[] = tiles.flatMap((tile, i) => build(tile, i, false))
-  const contenders = new Set(
-    [...cands]
-      .filter((c) => c.shanten === minShanten)
-      .sort((a, b) => b.ev - a.ev)
-      .slice(0, 5)
-      .map((c) => c.tile),
-  )
+  const ranked = [...cands].sort((a, b) => b.ev - a.ev)
+  const contenders = new Set([
+    ...ranked.filter((c) => c.shanten === minShanten).slice(0, 5).map((c) => c.tile),
+    ...ranked.slice(0, 4).map((c) => c.tile),
+  ])
+  // The full tree goes in a fresh cache so nodes from the narrow pass are not reused.
+  setup.caches = new Map()
   cands = tiles.flatMap((tile, i) => (contenders.has(tile) ? build(tile, i, true) : cands.filter((c) => c.tile === tile)))
   finalize(cands)
 
@@ -696,6 +731,7 @@ export function analyzeCall(obs: Observation, call: CallOptions): CallAnalysis {
           akaAfter: akaTotal - (isAka(tile) ? 1 : 0),
           locked: false,
           tegawari: false,
+          stepsBack: s - min,
         }),
       )
     }
@@ -729,6 +765,7 @@ export function analyzeCall(obs: Observation, call: CallOptions): CallAnalysis {
       mode: 'dama',
     })
   }
+  if (TUNING.callMargin) for (const c of choices) if (c.action === 'pon' || c.action === 'chii' || c.action === 'minkan') c.ev -= TUNING.callMargin
   choices.sort((a, b) => b.ev - a.ev)
   const top = choices[0].ev
   for (const c of choices) {
@@ -766,15 +803,15 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
   const tenpaiAtDraw = node.tp[draws]
   const curve = opponentCurve(view, threats, draws, false)
   const locked = view.obs.riichi[view.me] > 0
-  const drawRisk = averageDrawRisk(view, threats)
-  const outlook = pushOutlook(curve, draws + 1, winProb, drawRisk.prob * (locked ? 1 : 0.6))
-  const futureRisk = outlook.pushes * drawRisk.cost * (locked ? 1 : 0.6)
-  const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - node.st[draws] - outlook.tsumoLoss
+  const futureRisk = node.rk[draws]
+  const dealInLater = futureRisk / Math.max(1, threats.reduce((m, t) => Math.max(m, t.value), 0))
+  const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - node.st[draws] - pushTsumoLoss(curve, draws, winProb, dealInLater)
   const hand: Kind[] = []
   for (let j = 0; j < 34; j++) for (let c = 0; c < counts[j]; c++) hand.push(j)
   const costs = hand.map((j) => riskCost(view, threats, j)).sort((x, y) => x - y)
   const foldValue = foldCost(costs, draws) - foldTsumoLoss(curve, draws)
-  const ev = locked ? pushValue : Math.max(pushValue, foldValue)
+  const folding = !locked && ((attack <= 0 && tenpaiAtDraw <= 0) || foldValue > pushValue)
+  const ev = folding ? foldValue : pushValue
   return {
     tile: -1,
     kind: -1,
@@ -782,7 +819,7 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
     riichi: false,
     mode: plan.mode,
     wantsToCall: plan.wantsToCall,
-    plan: !locked && foldValue > pushValue ? 'fold' : 'push',
+    plan: folding ? 'fold' : 'push',
     shanten: node.shanten,
     ukeire: node.ukeire,
     accept: node.accept,
