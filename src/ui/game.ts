@@ -5,8 +5,18 @@
  */
 
 import { type Table, defaultStyles, stepTable } from '../ai/driver'
-import { type CallAnalysis, type CallChoice, type Candidate, type TurnAnalysis, analyzeCall, analyzeTurn } from '../ai/evaluate'
-import { type Explanation, explainCall, explainTurn, termsIn } from '../ai/explain'
+import {
+  type CallAnalysis,
+  type CallChoice,
+  type Candidate,
+  type KanChoice,
+  type TurnAnalysis,
+  analyzeCall,
+  analyzeTurn,
+  bestCallAction,
+  bestTurnAction,
+} from '../ai/evaluate'
+import { type Explanation, explainCall, explainKan, explainTurn, kanLabel, termsIn } from '../ai/explain'
 import type { GradeId } from '../ai/params'
 import { type CallAction, type CallOptions, Round, type TurnAction, type TurnOptions } from '../engine/game'
 import { type MatchState, applyRound, newMatch, roundOptions } from '../engine/match'
@@ -39,7 +49,7 @@ const SPEED_MS = { slow: 900, normal: 480, fast: 160 }
 
 export interface Decision {
   id: number
-  kind: 'discard' | 'call'
+  kind: 'discard' | 'call' | 'kan'
   /** 巡目 junme when it was made. */
   turn: number
   grade: GradeId
@@ -54,6 +64,7 @@ export interface Decision {
   callAnalysis: CallAnalysis | null
   chosenCandidate: Candidate | null
   chosenChoice: CallChoice | null
+  chosenKan: KanChoice | null
   /** The player took the move back after seeing the explanation. */
   retried: boolean
 }
@@ -291,7 +302,7 @@ export class Game {
           this.notify()
           return
         }
-        round.playTurn({ type: 'discard', tile: a.best.tile, riichi: a.best.riichi })
+        round.playTurn(bestTurnAction(a, opts))
         continue
       }
       if (round.phase === 'call' || round.phase === 'chankan') {
@@ -306,11 +317,7 @@ export class Game {
             this.notify()
             return
           }
-          const b = a.best
-          stepTable(
-            this.table,
-            b.action === 'pon' || b.action === 'chii' ? { type: b.action, tiles: [b.tiles[0], b.tiles[1]] } : b.action === 'ron' ? { type: 'ron' } : b.action === 'minkan' ? { type: 'minkan' } : { type: 'pass' },
-          )
+          stepTable(this.table, bestCallAction(a))
           continue
         }
       }
@@ -507,13 +514,14 @@ export class Game {
       loss: explanation.loss,
       explanation,
       chosen: `${tileMarkup(tile)}${riichi ? ' with {{riichi}}' : ''}`,
-      best: p.opts.canTsumo ? '{{tsumo}}' : `${tileMarkup(best.tile)}${best.riichi ? ' with {{riichi}}' : ''}`,
+      best: p.opts.canTsumo ? '{{tsumo}}' : analysis.kanBest ? kanLabel(analysis.kans[0]) : `${tileMarkup(best.tile)}${best.riichi ? ' with {{riichi}}' : ''}`,
       hand: [...round.players[this.human].hand],
       drawn: p.opts.drawn,
       turnAnalysis: analysis,
       callAnalysis: null,
       chosenCandidate: cand,
       chosenChoice: null,
+      chosenKan: null,
     })
     const action: TurnAction = { type: 'discard', tile, riichi }
     this.apply = () => this.playTurn(action)
@@ -554,15 +562,56 @@ export class Game {
     this.playTurn({ type: 'tsumo' })
   }
 
+  /** Declare 暗槓 ankan or 加槓 kakan: graded like a discard. */
   kan(kind: Kind): void {
     const p = this.pendingTurn
-    if (!p) return
-    this.review = null
-    if (p.opts.ankan.includes(kind)) this.playTurn({ type: 'ankan', kind })
+    if (!p || this.review?.needsAnswer || this.drillAnswered) return
+    let action: TurnAction
+    if (p.opts.ankan.includes(kind)) action = { type: 'ankan', kind }
     else {
       const tile = p.opts.kakan.find((t) => kindOf(t) === kind)
-      if (tile !== undefined) this.playTurn({ type: 'kakan', tile })
+      if (tile === undefined) return
+      action = { type: 'kakan', tile }
     }
+    const analysis = this.ensureTurnAnalysis()!
+    const choice = analysis.kans.find((k) => k.kind === kind)
+    if (!choice) {
+      this.review = null
+      this.playTurn(action)
+      return
+    }
+    const explanation = explainKan(analysis, choice)
+    const best = analysis.best
+    const decision = this.record({
+      kind: 'kan',
+      turn: analysis.view.turn,
+      grade: explanation.grade,
+      loss: explanation.loss,
+      explanation,
+      chosen: kanLabel(choice),
+      best: analysis.kanBest ? kanLabel(analysis.kans[0]) : `${tileMarkup(best.tile)}${best.riichi ? ' with {{riichi}}' : ''}`,
+      hand: [...this.round.players[this.human].hand],
+      drawn: p.opts.drawn,
+      turnAnalysis: analysis,
+      callAnalysis: null,
+      chosenCandidate: null,
+      chosenChoice: null,
+      chosenKan: choice,
+    })
+    this.apply = () => this.playTurn(action)
+    if (this.mode === 'drill') {
+      this.drillAnswered = true
+      this.review = { decision, needsAnswer: false }
+      this.notify()
+      return
+    }
+    if (this.shouldPause(explanation.grade)) {
+      this.review = { decision, needsAnswer: true }
+      this.notify()
+      return
+    }
+    this.review = { decision, needsAnswer: false }
+    this.apply()
   }
 
   // ------------------------------------------------------------- calls
@@ -597,6 +646,7 @@ export class Game {
       callAnalysis: analysis,
       chosenCandidate: null,
       chosenChoice: choice,
+      chosenKan: null,
     })
     this.apply = () => this.playCall(action)
     if (this.mode === 'drill') {
@@ -651,18 +701,9 @@ export class Game {
         this.playTurn({ type: 'tsumo' })
         return
       }
-      const best = this.pendingTurn.analysis!.best
-      this.playTurn({ type: 'discard', tile: best.tile, riichi: best.riichi })
+      this.playTurn(bestTurnAction(this.pendingTurn.analysis!, this.pendingTurn.opts))
     } else if (this.pendingCall) {
-      const best = this.pendingCall.analysis!.best
-      const action: CallAction =
-        best.action === 'pon' || best.action === 'chii'
-          ? { type: best.action, tiles: [best.tiles[0], best.tiles[1]] }
-          : best.action === 'minkan'
-            ? { type: 'minkan' }
-            : best.action === 'ron'
-              ? { type: 'ron' }
-              : { type: 'pass' }
+      const action = bestCallAction(this.pendingCall.analysis!)
       this.playCall(action)
     }
   }
@@ -704,3 +745,4 @@ function isDrill(theme: DrillTheme, a: TurnAnalysis, opts: TurnOptions): boolean
       return a.view.turn >= 2 && gap >= 200
   }
 }
+

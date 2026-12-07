@@ -221,6 +221,15 @@ export const GRADES = [
 export type GradeId = (typeof GRADES)[number]['id']
 
 /**
+ * What a new 槓ドラ kan dora indicator does to a hand's value. A random
+ * indicator matches 14/34 = 0.41 tiles of a 14-tile hand; a riichi hand also
+ * gets a new 裏ドラ uradora indicator, so 0.82. A han doubles a hand below
+ * 満貫 mangan and does nothing above a limit, so on average 0.41 han is worth
+ * about 15% and 0.82 han about 30%.
+ */
+export const KAN_DORA = { ownClosed: 1.3, ownOpen: 1.15, riichi: 1.3, other: 1.15 }
+
+/**
  * What a call has to be worth, beyond the points the lookahead gives it,
  * before it beats passing. A call gives away information and leaves three
  * fewer tiles to fold with for the rest of the hand, neither of which the

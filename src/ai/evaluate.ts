@@ -16,7 +16,7 @@
  * explained part by part (explain.ts).
  */
 
-import type { CallOptions, Observation, TurnOptions } from '../engine/game'
+import type { CallAction, CallOptions, Observation, TurnAction, TurnOptions } from '../engine/game'
 import { shanten, shantenStandard } from '../engine/shanten'
 import { type Kind, type TileId, isAka, isDragon, isYaochuu, kindOf, suitOf } from '../engine/tiles'
 import type { Meld } from '../engine/yaku'
@@ -25,6 +25,7 @@ import { type Mode, type Node, type OffenseCtx, beamFor, evalNode, withTegawari 
 import {
   GRADES,
   type GradeId,
+  KAN_DORA,
   OPP_TSUMO_SHARE,
   OPP_WIN_HAZARD,
   RIICHI_BY_TURN,
@@ -88,11 +89,36 @@ export interface Candidate {
   grade: GradeId
 }
 
+/** Declaring a カン kan, weighed against not declaring it. */
+export interface KanChoice {
+  /** 暗槓 ankan, 加槓 kakan, or 大明槓 daiminkan ('minkan'). */
+  type: 'ankan' | 'kakan' | 'minkan'
+  kind: Kind
+  /** The hand as it stands after the kan, before the replacement draw. */
+  stay: Candidate
+  /** Shanten without the kan (after the best discard, or as the hand stands for a call) and with it. */
+  shantenBefore: number
+  shantenAfter: number
+  /** Points the new dora indicator adds to my own expected winnings. */
+  doraGain: number
+  /** Points it adds to what the opponents' hands cost me (deal-ins and their tsumo). */
+  doraCost: number
+  /** Expected points lost to 槍槓 chankan: an added kan can be robbed. */
+  chankan: number
+  ev: number
+  loss: number
+  grade: GradeId
+}
+
 export interface TurnAnalysis {
   view: View
   threats: Threat[]
   candidates: Candidate[]
   best: Candidate
+  /** Kans that may be declared this turn, best first. */
+  kans: KanChoice[]
+  /** A kan is worth more than the best discard. */
+  kanBest: boolean
   /** Winning by tsumo is available (always right in this trainer). */
   tsumo: { points: number } | null
   /** Current shanten of the 13 tiles I would keep at best. */
@@ -637,9 +663,85 @@ export function analyzeTurn(obs: Observation, opts: TurnOptions): TurnAnalysis {
   cands = tiles.flatMap((tile, i) => (contenders.has(tile) ? build(tile, i, true) : cands.filter((c) => c.tile === tile)))
   finalize(cands)
 
+  // カン kan: weighed against the best discard.
+  const kans: KanChoice[] = []
+  for (const k of opts.ankan) {
+    const tiles = obs.hand.filter((t) => kindOf(t) === k)
+    const kept = view.counts.slice()
+    kept[k] -= 4
+    kans.push(evalKan(view, threats, 'ankan', k, kept, [...view.melds, { type: 'ankan', tiles, called: null, from: null }], view.akaInHand, canRiichiLater, minShanten))
+  }
+  for (const t of opts.kakan) {
+    const k = kindOf(t)
+    const kept = view.counts.slice()
+    kept[k] -= 1
+    const melds = view.melds.map((m): Meld => (m.type === 'pon' && kindOf(m.tiles[0]) === k ? { ...m, type: 'kakan', tiles: [...m.tiles, t] } : m))
+    kans.push(evalKan(view, threats, 'kakan', k, kept, melds, view.akaInHand, canRiichiLater, minShanten))
+  }
+  kans.sort((a, b) => b.ev - a.ev)
+  const top = Math.max(cands[0].ev, kans.length ? kans[0].ev : -Infinity)
+  for (const c of cands) {
+    c.loss = top - c.ev
+    c.grade = gradeOf(c.loss)
+  }
+  for (const k of kans) {
+    k.loss = top - k.ev
+    k.grade = gradeOf(k.loss)
+  }
+
   let tsumo: TurnAnalysis['tsumo'] = null
   if (opts.canTsumo) tsumo = { points: 0 }
-  return { view, threats, candidates: cands, best: cands[0], tsumo, shanten: minShanten, ms: performance.now() - t0 }
+  return {
+    view,
+    threats,
+    candidates: cands,
+    best: cands[0],
+    kans,
+    kanBest: kans.length > 0 && kans[0].ev > cands[0].ev,
+    tsumo,
+    shanten: minShanten,
+    ms: performance.now() - t0,
+  }
+}
+
+/**
+ * A kan gives one extra draw (from the dead wall), locks four tiles into a
+ * set, and turns over a new dora indicator for everyone. The hand left after
+ * it is valued with one more draw than usual; the new dora raises my own
+ * winnings and what every opponent's hand would cost me.
+ */
+function evalKan(
+  view: View,
+  threats: Threat[],
+  type: KanChoice['type'],
+  kind: Kind,
+  kept: number[],
+  melds: Meld[],
+  aka: number,
+  allowRiichiLater: boolean,
+  shantenBefore: number,
+): KanChoice {
+  const richer = threats.map((t) => ({ ...t, value: t.value * (t.kind === 'riichi' ? KAN_DORA.riichi : KAN_DORA.other) }))
+  const value = (th: Threat[]): Candidate =>
+    buildStay({ view, threats: th, root: kept, melds, draws: view.drawsLeft + 1, caches: new Map(), yakuhai: yakuhaiKinds(view) }, kept.slice(), aka, allowRiichiLater)
+  const plain = value(threats)
+  const stay = value(richer)
+  const open = melds.some((m) => m.type !== 'ankan')
+  const doraGain = stay.plan === 'push' ? ((open ? KAN_DORA.ownOpen : KAN_DORA.ownClosed) - 1) * stay.attack : 0
+  const chankan = type === 'kakan' ? riskOf(view, threats, kind, false).cost : 0
+  return {
+    type,
+    kind,
+    stay,
+    shantenBefore,
+    shantenAfter: stay.shanten,
+    doraGain,
+    doraCost: Math.max(0, plain.ev - stay.ev),
+    chankan,
+    ev: stay.ev + doraGain - chankan,
+    loss: 0,
+    grade: 'best',
+  }
 }
 
 // ------------------------------------------------------------------ calls
@@ -660,6 +762,8 @@ export interface CallChoice {
   winProb: number
   winPoints: number
   mode: Mode
+  /** For 大明槓 daiminkan: the parts of its value. */
+  kan?: KanChoice
 }
 
 export interface CallAnalysis {
@@ -744,12 +848,14 @@ export function analyzeCall(obs: Observation, call: CallOptions): CallAnalysis {
   for (const pair of call.pon) addCall('pon', pair)
   for (const pair of call.chii) addCall('chii', pair)
   if (call.minkan) {
-    // 大明槓 daiminkan: opens the hand and adds a dora for everyone. Treated as
-    // a pon that also gives the table a new dora: almost never better than pon.
-    const pon = choices.find((c) => c.action === 'pon')
+    // 大明槓 daiminkan: three from the hand and the discard. It opens the hand.
+    const tiles = obs.hand.filter((t) => kindOf(t) === called)
+    const kept = view.counts.slice()
+    kept[called] -= 3
+    const melds: Meld[] = [...view.melds, { type: 'minkan', tiles: [...tiles, call.tile], called: call.tile, from: call.from }]
     const pass = choices[0]
-    const ev = Math.min(pon ? pon.ev : pass.ev, pass.ev) - 300
-    choices.push({ ...pass, action: 'minkan', tiles: [], follow: null, stay: null, ev })
+    const kan = evalKan(passView, threats, 'minkan', called, kept, melds, view.akaInHand + (isAka(call.tile) ? 1 : 0), false, pass.shanten)
+    choices.push({ ...choiceOf('minkan', [], null, kan.stay), ev: kan.ev, kan })
   }
   if (call.ron) {
     choices.push({
@@ -795,16 +901,28 @@ function choiceOf(action: CallChoice['action'], tiles: TileId[], follow: Candida
   }
 }
 
-/** A 13-tile hand that makes no discard now (passing on a call). */
+/**
+ * A hand that makes no discard now: passing on a call, or sitting after a kan
+ * before the replacement tile. If it is tenpai and closed it may declare
+ * riichi with its next discard, so it is valued both ways and the better kept.
+ */
 function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiLater: boolean): Candidate {
+  const quiet = stayAs(setup, counts, aka, allowRiichiLater, false)
+  const closed = setup.melds.every((m) => m.type === 'ankan')
+  if (quiet.shanten !== 0 || !closed || !allowRiichiLater || setup.view.obs.riichi[setup.view.me] > 0) return quiet
+  const loud = stayAs(setup, counts, aka, allowRiichiLater, true)
+  return loud.ev > quiet.ev ? loud : quiet
+}
+
+function stayAs(setup: EvalSetup, counts: number[], aka: number, allowRiichiLater: boolean, riichiNext: boolean): Candidate {
   const { view, threats, draws } = setup
-  const plan = evalPlans(setup, counts, aka, { riichiNow: false, allowRiichiLater, narrow: false })
+  const plan = evalPlans(setup, counts, aka, { riichiNow: riichiNext, allowRiichiLater, narrow: false })
   const node = plan.node
   const winProb = node.f[draws]
   const attack = node.h[draws]
   const tenpaiAtDraw = node.tp[draws]
-  const curve = opponentCurve(view, threats, draws, false)
-  const locked = view.obs.riichi[view.me] > 0
+  const curve = opponentCurve(view, threats, draws, riichiNext)
+  const locked = view.obs.riichi[view.me] > 0 || riichiNext
   const futureRisk = node.rk[draws]
   const dealInLater = futureRisk / Math.max(1, threats.reduce((m, t) => Math.max(m, t.value), 0))
   const pushValue = attack + tenpaiAtDraw * TENPAI_AT_DRAW_VALUE - futureRisk - node.st[draws] - pushTsumoLoss(curve, draws, winProb, dealInLater)
@@ -818,7 +936,7 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
     tile: -1,
     kind: -1,
     aka: false,
-    riichi: false,
+    riichi: riichiNext,
     mode: plan.mode,
     wantsToCall: plan.wantsToCall,
     plan: folding ? 'fold' : 'push',
@@ -845,4 +963,23 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
     loss: 0,
     grade: 'best',
   }
+}
+
+/** The evaluator's first choice on a turn: a kan if that is worth more than any discard. */
+export function bestTurnAction(a: TurnAnalysis, opts: TurnOptions): TurnAction {
+  if (a.kanBest) {
+    const k = a.kans[0]
+    const added = opts.kakan.find((t) => kindOf(t) === k.kind)
+    return k.type === 'ankan' || added === undefined ? { type: 'ankan', kind: k.kind } : { type: 'kakan', tile: added }
+  }
+  return { type: 'discard', tile: a.best.tile, riichi: a.best.riichi }
+}
+
+/** The evaluator's first choice when a tile is on offer. */
+export function bestCallAction(a: CallAnalysis): CallAction {
+  const b = a.best
+  if (b.action === 'pon' || b.action === 'chii') return { type: b.action, tiles: [b.tiles[0], b.tiles[1]] }
+  if (b.action === 'minkan') return { type: 'minkan' }
+  if (b.action === 'ron') return { type: 'ron' }
+  return { type: 'pass' }
 }

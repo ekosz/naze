@@ -9,7 +9,7 @@
  */
 import { botCall, botTurn } from '../src/ai/bot'
 import { defaultStyles } from '../src/ai/driver'
-import { analyzeCall, analyzeTurn } from '../src/ai/evaluate'
+import { analyzeCall, analyzeTurn, bestCallAction, bestTurnAction } from '../src/ai/evaluate'
 import { TUNING } from '../src/ai/params'
 import { type CallAction, Round } from '../src/engine/game'
 import { applyRound, newMatch, placements, roundOptions } from '../src/engine/match'
@@ -51,7 +51,7 @@ for (let g = FROM; g < FROM + N; g++) {
         else if (round.players[0].riichi) round.playTurn({ type: 'discard', tile: opts.discards[0] })
         else {
           const a = analyzeTurn(round.observe(0), opts)
-          round.playTurn({ type: 'discard', tile: a.best.tile, riichi: a.best.riichi })
+          round.playTurn(bestTurnAction(a, opts))
         }
       } else {
         const responses: Partial<Record<number, CallAction>> = {}
@@ -60,15 +60,7 @@ for (let g = FROM; g < FROM + N; g++) {
             responses[o.seat] = o.seat === 0 && o.ron ? { type: 'ron' } : botCall(round, o, styles[o.seat], rng)
             continue
           }
-          const b = analyzeCall(round.observe(0), o).best
-          responses[0] =
-            b.action === 'pon' || b.action === 'chii'
-              ? { type: b.action, tiles: [b.tiles[0], b.tiles[1]] }
-              : b.action === 'ron'
-                ? { type: 'ron' }
-                : b.action === 'minkan'
-                  ? { type: 'minkan' }
-                  : { type: 'pass' }
+          responses[0] = bestCallAction(analyzeCall(round.observe(0), o))
         }
         round.resolveCalls(responses)
       }

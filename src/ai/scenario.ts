@@ -146,8 +146,12 @@ export function scenario(spec: ScenarioSpec): { obs: Observation; opts: TurnOpti
     discards: [...hand],
     riichiDiscards,
     canTsumo: shanten(counts, melds[seat].length) === -1,
-    ankan: [],
-    kakan: [],
+    ankan: riichi[seat] ? [] : counts.flatMap((c, k) => (c === 4 ? [k] : [])),
+    kakan: melds[seat].flatMap((m) => {
+      if (m.type !== 'pon') return []
+      const t = hand.find((x) => kindOf(x) === kindOf(m.tiles[0]))
+      return t === undefined ? [] : [t]
+    }),
   }
   return { obs, opts }
 }

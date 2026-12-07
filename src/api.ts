@@ -17,7 +17,7 @@
  *   "5m"            discard
  *   "5m!"           discard and declare riichi
  *   "tsumo"         win by self-draw
- *   "kan:5m"        暗槓 ankan or 加槓 kakan
+ *   "kan:5m"        暗槓 ankan or 加槓 kakan (graded against the best discard)
  *   "pass" "ron" "kan"
  *   "pon"  "pon:05p"    (which two tiles to use; the first legal pair if omitted)
  *   "chii:46m"
@@ -28,8 +28,8 @@
  */
 
 import { type Table, defaultStyles, stepTable } from './ai/driver'
-import { type CallAnalysis, type CallChoice, type Candidate, type TurnAnalysis, analyzeCall, analyzeTurn } from './ai/evaluate'
-import { type Explanation, explainCall, explainTurn } from './ai/explain'
+import { type CallAnalysis, type CallChoice, type Candidate, type KanChoice, type TurnAnalysis, analyzeCall, analyzeTurn, bestCallAction, bestTurnAction } from './ai/evaluate'
+import { type Explanation, explainCall, explainKan, explainTurn } from './ai/explain'
 import { type ScenarioSpec, scenario } from './ai/scenario'
 import { relativeSeat } from './ai/view'
 import { ALL_TERMS, getTerm } from './content'
@@ -161,6 +161,32 @@ function candidateView(c: Candidate): CandidateView {
   }
 }
 
+function kanView(k: KanChoice): CandidateView {
+  return {
+    action: `kan:${kindStr(k.kind)}`,
+    grade: k.grade,
+    loss: Math.round(k.loss),
+    ev: Math.round(k.ev),
+    plan: k.stay.plan,
+    shanten: k.shantenAfter,
+    ukeire: k.stay.ukeire,
+    accept: kindsStr(k.stay.accept),
+    winProb: round2(k.stay.winProb),
+    winPoints: Math.round(k.stay.winPoints),
+    dealIn: 0,
+    dealInCost: Math.round(k.chankan),
+    futureRisk: Math.round(k.stay.futureRisk),
+  }
+}
+
+/** Every answer to a turn, best first: discards and kans together. */
+function turnViews(a: TurnAnalysis): CandidateView[] {
+  return [...a.kans.map(kanView), ...a.candidates.map(candidateView)].sort((x, y) => y.ev - x.ev)
+}
+
+const bestTurnText = (a: TurnAnalysis, canTsumo: boolean): string =>
+  canTsumo ? 'tsumo' : a.kanBest ? `kan:${kindStr(a.kans[0].kind)}` : candidateAction(a.best)
+
 function choiceView(c: CallChoice): CandidateView {
   const x = (c.follow ?? c.stay)!
   return {
@@ -195,7 +221,7 @@ function turnAction(text: string, opts: TurnOptions, hand: TileId[], a: TurnAnal
   if (text === 'best') {
     if (opts.canTsumo) return { action: { type: 'tsumo' }, cand: null }
     if (!a) throw new Error('"best" needs an analysis')
-    return { action: { type: 'discard', tile: a.best.tile, riichi: a.best.riichi }, cand: a.best }
+    return { action: bestTurnAction(a, opts), cand: a.kanBest ? null : a.best }
   }
   if (text === 'tsumo') return { action: { type: 'tsumo' }, cand: null }
   if (text.startsWith('kan:')) {
@@ -224,15 +250,7 @@ function callAction(text: string, call: CallOptions, a: CallAnalysis | null): { 
   let action: CallAction
   if (text === 'best') {
     if (!a) throw new Error('"best" needs an analysis')
-    const c = a.best
-    action =
-      c.action === 'pon' || c.action === 'chii'
-        ? { type: c.action, tiles: [c.tiles[0], c.tiles[1]] }
-        : c.action === 'minkan'
-          ? { type: 'minkan' }
-          : c.action === 'ron'
-            ? { type: 'ron' }
-            : { type: 'pass' }
+    action = bestCallAction(a)
   } else {
     const [verb, arg] = text.split(':')
     if (verb === 'pass') action = { type: 'pass' }
@@ -326,7 +344,7 @@ export function playSession(spec: SessionSpec): SessionView {
           tsumo: opts.canTsumo,
           kan: [...opts.ankan.map((k) => `kan:${kindStr(k)}`), ...opts.kakan.map((t) => `kan:${tileStr(t)}`)],
         }
-        analysis = { best: opts.canTsumo ? 'tsumo' : candidateAction(a.best), candidates: a.candidates.map(candidateView), threats: threatsOf(a) }
+        analysis = { best: bestTurnText(a, opts.canTsumo), candidates: turnViews(a), threats: threatsOf(a) }
         break
       }
       const { action, cand } = turnAction(text, opts, hand, a)
@@ -335,10 +353,14 @@ export function playSession(spec: SessionSpec): SessionView {
         const e: Explanation = opts.canTsumo
           ? { grade: 'blunder', loss: 8000, headline: 'Your hand is complete: declare {{tsumo}}.', points: [] }
           : explainTurn(a, cand)
-        decisions.push(decisionView(candidateAction(cand), opts.canTsumo ? 'tsumo' : candidateAction(a.best), e))
+        decisions.push(decisionView(candidateAction(cand), bestTurnText(a, opts.canTsumo), e))
+      } else if (a && (action.type === 'ankan' || action.type === 'kakan')) {
+        const kind = action.type === 'ankan' ? action.kind : kindOf(action.tile)
+        const k = a.kans.find((x) => x.kind === kind)!
+        decisions.push(decisionView(actionText(action), bestTurnText(a, opts.canTsumo), explainKan(a, k)))
       } else if (a) {
-        // Tsumo and kan are not graded.
-        decisions.push({ action: actionText(action), best: opts.canTsumo ? 'tsumo' : candidateAction(a.best), grade: action.type === 'tsumo' ? 'best' : 'ungraded', loss: 0, headline: '', points: [] })
+        // Taking a win is not graded.
+        decisions.push({ action: actionText(action), best: bestTurnText(a, opts.canTsumo), grade: 'best', loss: 0, headline: '', points: [] })
       }
       round.playTurn(action)
       continue
@@ -428,13 +450,17 @@ export function playSession(spec: SessionSpec): SessionView {
 export function analyzePosition(spec: ScenarioSpec, pick?: string): { shanten: number; best: string; candidates: CandidateView[]; explanation: DecisionView | null } {
   const { obs, opts } = scenario(spec)
   const a = analyzeTurn(obs, opts)
+  const best = bestTurnText(a, false)
   let explanation: DecisionView | null = null
   if (pick) {
-    const { cand } = turnAction(pick, opts, obs.hand, a)
-    if (!cand) throw new Error(`cannot explain "${pick}"`)
-    explanation = decisionView(candidateAction(cand), candidateAction(a.best), explainTurn(a, cand))
+    const { action, cand } = turnAction(pick, opts, obs.hand, a)
+    if (cand) explanation = decisionView(candidateAction(cand), best, explainTurn(a, cand))
+    else if (action.type === 'ankan' || action.type === 'kakan') {
+      const kind = action.type === 'ankan' ? action.kind : kindOf(action.tile)
+      explanation = decisionView(actionText(action), best, explainKan(a, a.kans.find((k) => k.kind === kind)!))
+    } else throw new Error(`cannot explain "${pick}"`)
   }
-  return { shanten: a.shanten, best: candidateAction(a.best), candidates: a.candidates.map(candidateView), explanation }
+  return { shanten: a.shanten, best, candidates: turnViews(a), explanation }
 }
 
 /** Glossary lookup by id, or every id when none is given. */

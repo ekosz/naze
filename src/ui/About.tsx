@@ -4,7 +4,7 @@ import { Markup } from './Markup'
 const SECTIONS: { title: string; text: string }[] = [
   {
     title: 'What gets graded',
-    text: 'Every discard, every {{riichi}} decision and every answer to a {{pon}} or {{chii}} chance. The trainer works out the expected points of each legal move and compares yours with the best. Losing under about 30 points is “best”, under 110 “good”, under 320 an inaccuracy, under 850 a mistake, anything more a blunder.',
+    text: 'Every discard, every {{riichi}} decision, every {{kan}} and every answer to a {{pon}} or {{chii}} chance. The trainer works out the expected points of each legal move and compares yours with the best. Losing under about 30 points is “best”, under 110 “good”, under 320 an inaccuracy, under 850 a mistake, anything more a blunder.',
   },
   {
     title: 'How a move gets its number',

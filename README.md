@@ -2,8 +2,8 @@
 
 A riichi mahjong trainer that tells you **why**.
 
-You play hands against three computer players. Every discard, every 立直 riichi decision and every
-ポン pon / チー chii chance is graded, and when a move gives something up the trainer explains what,
+You play hands against three computer players. Every discard, every 立直 riichi decision, every
+ポン pon / チー chii chance and every カン kan is graded, and when a move gives something up the trainer explains what,
 in the vocabulary strong players use: 受け入れ ukeire, 現物 genbutsu, 筋 suji, 押し引き oshihiki,
 ダマ dama. Every term is a link to a short lesson.
 

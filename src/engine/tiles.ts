@@ -84,6 +84,7 @@ export function parseKinds(s: string): Kind[] {
     else {
       const suit = SUIT_LETTER.indexOf(ch)
       if (suit < 0) throw new Error(`bad tile notation: ${s}`)
+      if (suit === 3 && pending.some((n) => n < 1 || n > 7)) throw new Error(`honors are 1z to 7z: ${s}`)
       for (const n of pending) out.push(suit * 9 + (n === 0 ? 5 : n) - 1)
       pending = []
     }
@@ -104,6 +105,7 @@ export function parseTiles(s: string, used: Set<TileId> = new Set()): TileId[] {
     else {
       const suit = SUIT_LETTER.indexOf(ch)
       if (suit < 0) throw new Error(`bad tile notation: ${s}`)
+      if (suit === 3 && pending.some((n) => n < 1 || n > 7)) throw new Error(`honors are 1z to 7z: ${s}`)
       for (const n of pending) {
         const kind = suit * 9 + (n === 0 ? 5 : n) - 1
         const base = kind * 4

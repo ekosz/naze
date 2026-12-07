@@ -117,6 +117,16 @@ tile class's danger by the wait that hits it. `pnpm calibrate` checks the result
 Model: mean over 3,000 simulated hands, from another player's seat. Published: koba::blog,
 天鳳鳳凰卓の牌の危険度表, 1.3 million riichi.
 
+### Kan
+
+A kan is weighed against the best discard. The hand left after it is valued with one more draw
+than usual (the replacement tile) and with the four tiles locked into a set, so a kan that takes a
+tile out of a run shows up as a lost shanten. The new dora indicator is worth about 15% to a hand
+(30% to a closed hand that will riichi, which gets a new 裏ドラ uradora as well) and the same to
+each opponent, 30% to one already in riichi; that raises both my winnings and what their hands
+cost me. A 加槓 kakan also pays the chance of 槍槓 chankan, taken from the danger model, and a
+大明槓 daiminkan is treated as a call: it opens the hand and must clear the call margin.
+
 ## Where the numbers come from
 
 Every constant is in `src/ai/params.ts` with its source.
@@ -177,5 +187,4 @@ hundred hanchan, cannot tell two versions apart.
 - **Reading is shallow.** Suji, kabe, early discards, the riichi tile and flushes are read; the
   order of 手出し tedashi and ツモ切り tsumogiri, and what a call implies about a hand, are not.
 - **Value of opponents' open hands is an estimate** from yakuhai and dora showing.
-- **Kan decisions are not graded.**
 - **Two moves within about a hundred points are a coin flip**, and the grades say so ("good").

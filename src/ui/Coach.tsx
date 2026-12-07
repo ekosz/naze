@@ -49,8 +49,21 @@ function TurnNumbers({ a, d }: { a: TurnAnalysis; d: Decision }): ReactNode {
         </tr>
       </thead>
       <tbody>
+        {a.kans.map((k) => (
+          <tr key={`kan${k.kind}`} className={k === d.chosenKan ? 'row-chosen' : a.kanBest && k === a.kans[0] ? 'row-best' : ''}>
+            <td>
+              <span className="tag">カン</span> <TileRow notation={kindStr(k.kind)} />
+            </td>
+            <td>{k.shantenAfter}</td>
+            <td>{k.stay.ukeire}</td>
+            <td>{pct(k.stay.winProb)}</td>
+            <td>{pts(k.stay.winPoints)}</td>
+            <td>—</td>
+            <td>{k.loss < 1 ? '—' : pts(k.loss)}</td>
+          </tr>
+        ))}
         {rows.map((c) => (
-          <tr key={`${c.tile}${c.riichi}`} className={c === chosen ? 'row-chosen' : c === a.best ? 'row-best' : ''}>
+          <tr key={`${c.tile}${c.riichi}`} className={c === chosen ? 'row-chosen' : c === a.best && !a.kanBest ? 'row-best' : ''}>
             <td>
               <TileRow notation={c.aka ? `0${kindStr(c.kind)[1]}` : kindStr(c.kind)} />
               {c.riichi && <span className="tag">立直</span>}

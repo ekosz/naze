@@ -16,7 +16,7 @@ import { type Kind, isHonor, kindStr, kindsStr } from '../engine/tiles'
 import type { YakuId } from '../engine/yaku'
 import { BLOCK_RANK, type Block, blockOf, countBlocks, describeBlock, parseBlocks } from './blocks'
 import type { Threat } from './danger'
-import type { CallAnalysis, CallChoice, Candidate, TurnAnalysis } from './evaluate'
+import type { CallAnalysis, CallChoice, Candidate, KanChoice, TurnAnalysis } from './evaluate'
 import { type GradeId, threatSoon } from './params'
 import { relativeSeat } from './view'
 
@@ -234,9 +234,93 @@ function topYaku(c: Candidate): string {
     .join(' or ')
 }
 
+const KAN_WORD: Record<KanChoice['type'], string> = { ankan: '{{ankan}}', kakan: '{{kakan}}', minkan: '{{daiminkan}}' }
+
+/** "暗槓 ankan of [[1111z]]". */
+export function kanLabel(k: KanChoice): string {
+  return `${KAN_WORD[k.type]} of ${tiles([k.kind, k.kind, k.kind, k.kind])}`
+}
+
+/**
+ * What a kan does, as reasons. `forIt` puts what speaks for the kan first,
+ * otherwise what speaks against it.
+ */
+function kanPoints(a: { view: TurnAnalysis['view']; threats: Threat[] }, k: KanChoice, forIt: boolean): Point[] {
+  const out: Point[] = []
+  const me = a.view.me
+  if (k.shantenAfter > k.shantenBefore) {
+    out.push({
+      title: 'It breaks the hand',
+      text: `A kan locks all four ${tile(k.kind)} into one set, and this hand was using one of them elsewhere: it goes from ${shantenWord(k.shantenBefore)} to ${shantenWord(k.shantenAfter)}.`,
+      weight: -600,
+    })
+  } else {
+    out.push({
+      title: 'A free draw',
+      text: `A kan takes a replacement tile from the dead wall straight away, one more draw than everyone else gets, and the hand stays ${shantenWord(k.shantenAfter)}. Win a hand on that tile and it is {{yaku:rinshan}}.`,
+      weight: 150,
+    })
+  }
+  if (k.doraGain > 20) {
+    out.push({
+      title: 'A new dora for you',
+      text: `Every kan turns over another {{dora}} indicator${k.type === 'ankan' ? ', and a closed hand that goes on to {{riichi}} gets another {{uradora}} with it' : ''}. On average that adds about ${pts(k.doraGain)} to what this hand wins.${k.type === 'ankan' ? ' A concealed kan also adds 16 fu (32 for honors and terminals) and keeps the hand closed.' : ''}`,
+      weight: k.doraGain,
+    })
+  }
+  if (k.doraCost > 30) {
+    const riichi = a.threats.filter((t) => t.kind === 'riichi')
+    const whom = riichi.length ? `${riichi.map((t) => who(me, t.seat)).join(' and ')}, already in {{riichi}}, ${riichi.length > 1 ? 'get' : 'gets'} a new dora and a new {{uradora}} indicator` : 'the other three hands get it too'
+    out.push({
+      title: 'A new dora for them',
+      text: `The indicator is turned over for the whole table: ${whom}. What you stand to pay, by dealing in or through their {{tsumo}}, goes up by about ${pts(k.doraCost)}.`,
+      weight: -k.doraCost,
+    })
+  }
+  if (k.chankan > 15) {
+    out.push({
+      title: 'It can be robbed',
+      text: `A tile added to a {{pon}} can be taken for a win ({{yaku:chankan}}). Against the hands at this table that costs about ${pts(k.chankan)} in expectation.`,
+      weight: -k.chankan,
+    })
+  }
+  if (k.type === 'minkan') {
+    out.push({
+      title: 'It opens the hand',
+      text: `Taking the fourth tile from a discard shows the set and ends any chance of {{riichi}}. After it the hand wins about ${pct(k.stay.winProb)} of the time for about ${pts(k.stay.winPoints)}.`,
+      weight: -100,
+    })
+  }
+  out.sort((x, y) => (forIt ? y.weight - x.weight : x.weight - y.weight))
+  return out.slice(0, 3)
+}
+
+/** Explain declaring a kan on my turn. */
+export function explainKan(a: TurnAnalysis, k: KanChoice): Explanation {
+  if (k.grade === 'best') {
+    return { grade: 'best', loss: k.loss, headline: `Right: ${kanLabel(k)}.`, points: kanPoints(a, k, true) }
+  }
+  const better = a.kanBest && a.kans[0] !== k ? kanLabel(a.kans[0]) : `discarding ${label(a.best)} without the kan`
+  const word = GRADE_WORD[k.grade]
+  const headline = k.grade === 'good' ? `Good. ${better} is slightly better (about ${pts(k.loss)} points).` : `${word}: ${better} is better by about ${pts(k.loss)} points.`
+  return { grade: k.grade, loss: k.loss, headline, points: kanPoints(a, k, false) }
+}
+
 /** Explain the player's discard against the evaluator's choice. */
 export function explainTurn(a: TurnAnalysis, chosen: Candidate): Explanation {
   const best = a.best
+  if (a.kanBest && chosen.grade !== 'best') {
+    // The move that was missed is a kan, not another discard.
+    const k = a.kans[0]
+    const word = GRADE_WORD[chosen.grade]
+    const headline =
+      chosen.grade === 'good'
+        ? `Good. ${kanLabel(k)} is slightly better (about ${pts(chosen.loss)} points).`
+        : `${word}: ${kanLabel(k)} is better by about ${pts(chosen.loss)} points.`
+    const points = kanPoints(a, k, true)
+    if (chosen !== best) points.push(...contrast(a, best, chosen).slice(0, 1))
+    return { grade: chosen.grade, loss: chosen.loss, headline, points }
+  }
   if (chosen === best || chosen.grade === 'best') {
     // Right move: say what makes it right, against the most natural alternative.
     const rival = a.candidates.find((c) => c !== chosen && c.grade !== 'best') ?? a.candidates.find((c) => c !== chosen)
@@ -285,6 +369,18 @@ export function explainCall(a: CallAnalysis, chosen: CallChoice): Explanation {
     const cc = (c.follow ?? c.stay)!
     if (b.action === 'ron') {
       points.push({ title: 'Take the win', text: `${called} completes your hand. In this trainer a win is always taken.`, weight: gap })
+      return
+    }
+    if (b.kan || c.kan) {
+      // 大明槓 daiminkan on one side of the comparison.
+      const k = (b.kan ?? c.kan)!
+      points.push(...kanPoints(a, k, !!b.kan))
+      const other = b.kan ? c : b
+      points.push({
+        title: b.kan ? 'Against the alternative' : 'Instead',
+        text: `${callLabel(other)} leaves a hand that wins ${pct(other.winProb)} of the time for about ${pts(other.winPoints)}.`,
+        weight: 0,
+      })
       return
     }
     const bCalls = b.action !== 'pass'
