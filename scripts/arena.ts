@@ -10,7 +10,7 @@
  */
 import { TUNING } from '../src/ai/params'
 import { Round } from '../src/engine/game'
-import { arg, has, playRound, policyFromArgs, setKnobs } from './play'
+import { arg, has, playRound, policyFromArgs, progress, setKnobs } from './play'
 
 const N = Number(process.argv[2] ?? 200)
 const FROM = Number(arg('from') ?? 0)
@@ -22,6 +22,7 @@ let draws = 0
 let ms = 0
 let decisions = 0
 for (let g = FROM; g < FROM + N; g++) {
+  if ((g - FROM) % 10 === 0) progress(g - FROM, N)
   const h = playRound(new Round({ seed: 9000 + g }), policy)
   if (h.draw) draws++
   ms += h.ms

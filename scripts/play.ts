@@ -2,6 +2,7 @@
  * Shared by the measurement scripts: play one hand or one hanchan with the
  * evaluator (or a bot, as a baseline) in seat 0 against the three bots.
  */
+import { writeFileSync } from 'node:fs'
 import { botCall, botTurn } from '../src/ai/bot'
 import { defaultStyles } from '../src/ai/driver'
 import { analyzeCall, analyzeTurn, bestCallAction, bestTurnAction } from '../src/ai/evaluate'
@@ -136,6 +137,16 @@ export function setKnobs(base: typeof TUNING, text: string | undefined): void {
 
 export const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
 export const has = (name: string): boolean => process.argv.includes(`--${name}`)
+
+const progressFile = arg('progress')
+/**
+ * Under a parallel runner (scripts/workers.sh), record how far along this
+ * process is, so that the runner can report on a long batch while it runs.
+ * n, d and d2 are the paired differences so far, for an A/B run.
+ */
+export function progress(done: number, total: number, n = 0, d = 0, d2 = 0): void {
+  if (progressFile) writeFileSync(progressFile, `${done} ${total} ${n} ${d} ${d2}\n`)
+}
 
 export function policyFromArgs(): Policy {
   return {

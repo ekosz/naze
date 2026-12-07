@@ -5,7 +5,7 @@
  *   tsx scripts/hanchan.ts <hanchan> [--from=K] [--json] [--set=knob=value,...] [--bot-discards]
  */
 import { TUNING } from '../src/ai/params'
-import { arg, has, playMatch, policyFromArgs, setKnobs } from './play'
+import { arg, has, playMatch, policyFromArgs, progress, setKnobs } from './play'
 
 const N = Number(process.argv[2] ?? 20)
 const FROM = Number(arg('from') ?? 0)
@@ -15,6 +15,7 @@ const policy = policyFromArgs()
 const who = [0, 1, 2, 3].map(() => ({ place: [0, 0, 0, 0], score: 0, win: 0, dealIn: 0 }))
 let hands = 0
 for (let g = FROM; g < FROM + N; g++) {
+  progress(g - FROM, N)
   const m = playMatch(g, policy)
   hands += m.hands.length
   for (let s = 0; s < 4; s++) {
@@ -26,6 +27,7 @@ for (let g = FROM; g < FROM + N; g++) {
     }
   }
 }
+progress(N, N)
 if (has('json')) {
   console.log(JSON.stringify({ n: N, hands, who }))
   process.exit(0)

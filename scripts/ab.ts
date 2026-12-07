@@ -19,7 +19,7 @@
 import { TUNING } from '../src/ai/params'
 import { Round } from '../src/engine/game'
 import { newMatch, placements } from '../src/engine/match'
-import { type HandStats, arg, has, playFrom, playMatch, playRound, policyFromArgs, setKnobs } from './play'
+import { type HandStats, arg, has, playFrom, playMatch, playRound, policyFromArgs, progress, setKnobs } from './play'
 
 const N = Number(process.argv[2] ?? 20)
 const FROM = Number(arg('from') ?? 0)
@@ -96,6 +96,7 @@ function tally(into: Side, place: number, score: number, hands: HandStats[]): vo
 }
 
 for (let g = FROM; g < FROM + N; g++) {
+  progress(g - FROM, N, n, d, d2)
   if (LATE < 0) {
     const a = run(arg('a'), g, A)
     const b = run(arg('b'), g, B)
@@ -130,4 +131,5 @@ for (let g = FROM; g < FROM + N; g++) {
   if (identical) same++
   n++
 }
+progress(N, N, n, d, d2)
 console.log(JSON.stringify({ n, hands: HANDS, reps: LATE < 0 ? 1 : REPS, a: A, b: B, d, d2, same }))

@@ -80,12 +80,13 @@ describe('evaluator', () => {
   describe('placement', () => {
     // South 4, not the dealer, third: 2,000 behind second, 9,000 ahead of fourth.
     const spec: ScenarioSpec = { hand: '234m456p23478s55z9m', indicators: '9m', turn: 7, seat: 1, dealer: 3, kyoku: 7, scores: [14000, 23000, 25000, 38000] }
+    const shipped = TUNING.placement
     const stakes = (on: number) => {
       TUNING.placement = on
       try {
         return makeView(scenario(spec).obs).stakes
       } finally {
-        TUNING.placement = 0
+        TUNING.placement = shipped
       }
     }
 
@@ -96,7 +97,7 @@ describe('evaluator', () => {
         expect(makeView(scenario({ ...spec, kyoku: 2 }).obs).stakes.active).toBe(false)
         expect(makeView(scenario({ ...spec, kyoku: undefined }).obs).stakes.active).toBe(false)
       } finally {
-        TUNING.placement = 0
+        TUNING.placement = shipped
       }
       expect(stakes(0).win(payment(500, false, false), false, 0)).toBe(2000)
       expect(stakes(0).lose(0, 5200)).toBe(5200)

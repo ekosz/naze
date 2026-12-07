@@ -263,9 +263,12 @@ export const TUNING = {
   /** 1: a closed hand that reaches tenpai may stay silent at its real value (ron included when it has a yaku). */
   damaLeaf: 1,
   /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
-  placement: 0,
-  /** First kyoku (0-7) in which placement is weighed at all. */
-  placementFrom: 4,
+  placement: 1,
+  /**
+   * First kyoku (0-7) in which placement is weighed at all. 6 is South 3:
+   * measured on replayed endings, that is where it has been shown to help.
+   */
+  placementFrom: 6,
   /** Score gap, per square root of hands left, at which being ahead is about 73% to stay ahead. */
   placementTau: 4500,
   /**
