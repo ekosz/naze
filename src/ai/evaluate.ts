@@ -140,6 +140,11 @@ interface OpponentCurve {
   /** The chances that go with pushCost and baseCost: that the tile deals in at all. */
   pushProb: number[]
   baseProb: number
+  /** At an exhaustive draw: what I expect to receive if tenpai, and to pay if not. */
+  drawReceive: number
+  drawPay: number
+  /** Chance that no opponent wins before the wall runs out. */
+  reachDraw: number
 }
 
 const curveCache = new WeakMap<Threat[], Map<string, OpponentCurve>>()
@@ -223,7 +228,22 @@ function opponentCurve(view: View, threats: Threat[], draws: number, iRiichi: bo
     tsumoCost.push(cost)
     threat.push(1 - calm)
   }
-  const curve = { sigma, tsumoCost, threat, pushCost, baseCost, pushProb, baseProb }
+  // 流局 ryuukyoku: the noten players pay 3,000 between them to the tenpai
+  // players. Count how many of the others are tenpai by then.
+  let others = [1, 0, 0, 0]
+  for (const t of threats) {
+    const p = tenpaiAt(t, Math.max(1, draws))
+    const next = [0, 0, 0, 0]
+    for (let m = 0; m < 3; m++) {
+      next[m] += others[m] * (1 - p)
+      next[m + 1] += others[m] * p
+    }
+    others = next
+  }
+  const drawReceive = others[0] * 3000 + others[1] * 1500 + others[2] * 1000
+  const drawPay = others[1] * 1000 + others[2] * 1500 + others[3] * 3000
+  const reachDraw = sigma.slice(0, draws).reduce((a, b) => a * b, 1)
+  const curve = { sigma, tsumoCost, threat, pushCost, baseCost, pushProb, baseProb, drawReceive, drawPay, reachDraw }
   byKey.set(key, curve)
   return curve
 }
@@ -299,7 +319,7 @@ function makeCtx(
     riichiSigma: riichiCurve.sigma,
     riichiPushCost: riichiCurve.pushCost,
     committed: false,
-    tenpaiValue: TENPAI_AT_DRAW_VALUE * view.stakes.scale,
+    tenpaiValue: (TUNING.notenPay ? curve.drawReceive + curve.drawPay : TENPAI_AT_DRAW_VALUE) * view.stakes.scale,
     stick: 1000 * view.stakes.scale,
     stakes: view.stakes,
     bakaze: view.bakaze,
@@ -431,6 +451,26 @@ function pushTsumoLoss(curve: OpponentCurve, draws: number, winProb: number, dea
     alive *= (curve.sigma[t] ?? 1) * (1 - win) * (1 - dealIn)
   }
   return loss
+}
+
+/**
+ * What a hand still in play expects to pay at an exhaustive draw, as if it
+ * were noten there. The tenpai value in the lookahead is the swing between
+ * tenpai and noten, so together they give the real payment either way.
+ */
+function pushNotenLoss(view: View, curve: OpponentCurve, draws: number, winProb: number, dealInLater: number, tenpaiAtDraw: number): number {
+  if (!TUNING.notenPay) return 0
+  const n = Math.max(1, draws)
+  const win = 1 - (1 - Math.min(0.95, winProb)) ** (1 / n)
+  const dealIn = 1 - (1 - Math.min(0.9, dealInLater)) ** (1 / n)
+  let alive = 1
+  for (let t = 0; t < draws; t++) alive *= (curve.sigma[t] ?? 1) * (1 - win) * (1 - dealIn)
+  return Math.max(alive, tenpaiAtDraw) * curve.drawPay * view.stakes.scale
+}
+
+/** The same for a folded hand, which is noten whenever the wall runs out. */
+function foldNotenLoss(view: View, curve: OpponentCurve): number {
+  return TUNING.notenPay ? curve.reachDraw * curve.drawPay * view.stakes.scale : 0
 }
 
 /** Points lost to opponents' tsumo if I fold and the hand runs its course. */
@@ -575,13 +615,15 @@ function buildCandidate(a: BuildArgs): Candidate {
   // Pushing on: every later discard is a tile I did not choose.
   const curve = opponentCurve(view, threats, draws, a.riichi)
   const dealInLater = futureRisk / Math.max(1, threats.reduce((m, t) => Math.max(m, t.value), 0))
-  const pushValue = attack + tenpaiAtDraw * plan.ctx.tenpaiValue - futureRisk - stick - pushTsumoLoss(curve, draws, winProb, dealInLater)
+  const pushValue =
+    attack + tenpaiAtDraw * plan.ctx.tenpaiValue - futureRisk - stick - pushTsumoLoss(curve, draws, winProb, dealInLater) - pushNotenLoss(view, curve, draws, winProb, dealInLater, tenpaiAtDraw)
 
   // Folding: I need a safe tile for about half the remaining turns (the rest I draw one).
   const hand: Kind[] = []
   for (let j = 0; j < 34; j++) for (let c = 0; c < counts[j]; c++) hand.push(j)
   const costs = hand.map((j) => riskCost(view, threats, j)).sort((x, y) => x - y)
-  const foldValue = foldCost(costs, draws) - foldTsumoLoss(opponentCurve(view, threats, draws, false), draws)
+  const quietCurve = opponentCurve(view, threats, draws, false)
+  const foldValue = foldCost(costs, draws) - foldTsumoLoss(quietCurve, draws) - foldNotenLoss(view, quietCurve)
 
   const reserve = reserveOf(threats, counts, setup.melds.length, node.shanten)
   const existing = threats.reduce((m, t) => Math.max(m, t.tenpai), 0)
@@ -964,11 +1006,12 @@ function stayAs(setup: EvalSetup, counts: number[], aka: number, allowRiichiLate
   const locked = view.obs.riichi[view.me] > 0 || riichiNext
   const futureRisk = node.rk[draws]
   const dealInLater = futureRisk / Math.max(1, threats.reduce((m, t) => Math.max(m, t.value), 0))
-  const pushValue = attack + tenpaiAtDraw * plan.ctx.tenpaiValue - futureRisk - node.st[draws] - pushTsumoLoss(curve, draws, winProb, dealInLater)
+  const pushValue =
+    attack + tenpaiAtDraw * plan.ctx.tenpaiValue - futureRisk - node.st[draws] - pushTsumoLoss(curve, draws, winProb, dealInLater) - pushNotenLoss(view, curve, draws, winProb, dealInLater, tenpaiAtDraw)
   const hand: Kind[] = []
   for (let j = 0; j < 34; j++) for (let c = 0; c < counts[j]; c++) hand.push(j)
   const costs = hand.map((j) => riskCost(view, threats, j)).sort((x, y) => x - y)
-  const foldValue = foldCost(costs, draws) - foldTsumoLoss(curve, draws)
+  const foldValue = foldCost(costs, draws) - foldTsumoLoss(curve, draws) - foldNotenLoss(view, curve)
   const folding = !locked && ((attack <= 0 && tenpaiAtDraw <= 0) || foldValue > pushValue)
   const ev = folding ? foldValue : pushValue
   return {

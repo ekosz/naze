@@ -262,6 +262,12 @@ export const TUNING = {
   stepCosts: 0,
   /** 1: a closed hand that reaches tenpai may stay silent at its real value (ron included when it has a yaku). */
   damaLeaf: 1,
+  /**
+   * 1: at an exhaustive draw, pay and receive what the 3,000 pool really gives
+   * for the number of other players expected to be tenpai, and charge a folded
+   * hand its noten payment too. 0: a flat TENPAI_AT_DRAW_VALUE for being tenpai.
+   */
+  notenPay: 0,
   /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
   placement: 1,
   /**
