@@ -266,7 +266,7 @@ export const TUNING = {
    * 1: lift the win forecast of hands two or more away from tenpai by FAR_HAND_WIN.
    * 2: the same, but a call is judged with the correction of the hand before it.
    */
-  farHand: 0,
+  farHand: 2,
   /**
    * Multiplier on the chance that a closed opponent who has not declared
    * riichi is tenpai (黙聴 damaten). 1 is the Tenhou 鳳凰卓 figure. The computer
