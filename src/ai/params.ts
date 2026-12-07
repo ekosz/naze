@@ -262,6 +262,8 @@ export const TUNING = {
   stepCosts: 0,
   /** 1: a closed hand that reaches tenpai may stay silent at its real value (ron included when it has a yaku). */
   damaLeaf: 1,
+  /** 1: lift the win forecast of hands two or more away from tenpai by FAR_HAND_WIN. */
+  farHand: 0,
   /**
    * Multiplier on the chance that a closed opponent who has not declared
    * riichi is tenpai (黙聴 damaten). 1 is the Tenhou 鳳凰卓 figure. The computer
@@ -274,7 +276,7 @@ export const TUNING = {
    * for the number of other players expected to be tenpai, and charge a folded
    * hand its noten payment too. 0: a flat TENPAI_AT_DRAW_VALUE for being tenpai.
    */
-  notenPay: 0,
+  notenPay: 1,
   /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
   placement: 1,
   /**
@@ -300,3 +302,24 @@ export const PLACEMENT_WEIGHT = [0, 0, 0, 0, 0.25, 0.5, 0.75, 1]
 /** What one place in the final order is worth, in points. Sets the exchange rate between the two. */
 export const PLACE_VALUE = 10000
 
+
+/**
+ * How much more often a hand far from tenpai wins than the lookahead says.
+ * The tree follows only draws that bring the hand closer; a far hand also
+ * improves through draws that widen it, which the tree sees one step of at
+ * most. Indexed [closed, open][shanten 2, 3, 4+][turn 1-4, 5-8, 9-12, 13+].
+ * Source: scripts/predict.ts, forecast against outcome over the evaluator's
+ * own decisions; tenpai and 1-shanten forecasts come out right and need none.
+ */
+export const FAR_HAND_WIN: number[][][] = [
+  [
+    [1.55, 1.55, 1.3, 1],
+    [1.85, 1.85, 1.3, 1],
+    [2.4, 1.7, 1.2, 1],
+  ],
+  [
+    [1.35, 1.35, 1, 1],
+    [1.7, 1.7, 1.1, 1],
+    [1.7, 1.5, 1, 1],
+  ],
+]

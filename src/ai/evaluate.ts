@@ -32,6 +32,7 @@ import {
   RIICHI_INTIMIDATION,
   RIICHI_SLOWS_OTHERS,
   STEP_BACK_DISCOUNT,
+  FAR_HAND_WIN,
   TENPAI_AT_DRAW_VALUE,
   TENPAI_BY_MELDS,
   TENPAI_BY_TURN,
@@ -453,6 +454,14 @@ function pushTsumoLoss(curve: OpponentCurve, draws: number, winProb: number, dea
   return loss
 }
 
+/** The measured correction to a far hand's win forecast (1 when it has none). */
+function farLift(setup: EvalSetup, shantenNow: number): number {
+  if (!TUNING.farHand || shantenNow < 2) return 1
+  const open = setup.melds.some((m) => m.type !== 'ankan') ? 1 : 0
+  const turn = setup.view.turn
+  return FAR_HAND_WIN[open][Math.min(4, shantenNow) - 2][turn <= 4 ? 0 : turn <= 8 ? 1 : turn <= 12 ? 2 : 3]
+}
+
 /**
  * What a hand still in play expects to pay at an exhaustive draw, as if it
  * were noten there. The tenpai value in the lookahead is the swing between
@@ -610,6 +619,11 @@ function buildCandidate(a: BuildArgs): Candidate {
       futureRisk *= keep
     }
   }
+  // Keyed to the shanten of the position, not of this discard, so that going
+  // back a shanten is never rewarded by it.
+  const lift = farLift(setup, node.shanten - a.stepsBack)
+  winProb = Math.min(0.95, winProb * lift)
+  attack *= lift
   const risk = riskOf(view, threats, k, isAka(a.tile))
 
   // Pushing on: every later discard is a tile I did not choose.
@@ -999,8 +1013,9 @@ function stayAs(setup: EvalSetup, counts: number[], aka: number, allowRiichiLate
   const { view, threats, draws } = setup
   const plan = evalPlans(setup, counts, aka, { riichiNow: riichiNext, allowRiichiLater, narrow: false })
   const node = plan.node
-  const winProb = node.f[draws]
-  const attack = node.h[draws]
+  const lift = farLift(setup, node.shanten)
+  const winProb = Math.min(0.95, node.f[draws] * lift)
+  const attack = node.h[draws] * lift
   const tenpaiAtDraw = node.tp[draws]
   const curve = opponentCurve(view, threats, draws, riichiNext)
   const locked = view.obs.riichi[view.me] > 0 || riichiNext
