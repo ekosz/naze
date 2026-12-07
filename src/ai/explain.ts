@@ -341,6 +341,60 @@ function topYaku(c: Candidate): string {
     .join(' or ')
 }
 
+const series = (items: string[], last: string): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} ${last} ${items[items.length - 1]}` : (items[0] ?? ''))
+
+/**
+ * What a hand has for a yaku once it is open, in sentences.
+ *
+ * At tenpai this is read off the waits one by one, because an open hand can
+ * have a yaku on one winning tile and none on another, or only when the tile
+ * is drawn: a ron on a 双碰 shanpon makes that triplet an open one, so
+ * 三暗刻 sanankou is there by tsumo alone. `partial` says some winning tile
+ * cannot be taken by ron.
+ */
+function yakuAfterCall(c: Candidate): { text: string; partial: boolean } {
+  const skip = new Set<YakuId>(['riichi', 'menzen-tsumo', 'ippatsu'])
+  const waits = c.node.waits.filter((w) => w.live > 0)
+  if (c.shanten !== 0 || waits.length === 0) {
+    const yaku = topYaku(c)
+    return { text: yaku ? `The hand keeps a yaku after the call: ${yaku}.` : '', partial: false }
+  }
+  const ids = (w: (typeof waits)[number]): YakuId[] => (w.result?.yaku ?? []).map((y) => y.id).filter((id) => !skip.has(id))
+  const names = (w: (typeof waits)[number]): string => series(ids(w).map((id) => `{{yaku:${id}}}`), 'and') || 'a yaku'
+  const tiles = (ws: typeof waits): string => series(ws.map((w) => tile(w.kind)), 'or')
+  // Winning tiles that give the same yaku are named together.
+  const grouped = (ws: typeof waits): [string, typeof waits][] => {
+    const m = new Map<string, typeof waits>()
+    for (const w of ws) m.set(names(w), [...(m.get(names(w)) ?? []), w])
+    return [...m]
+  }
+  const won = waits.filter((w) => w.tsumo > 0)
+  const dead = waits.filter((w) => w.tsumo <= 0)
+  const sanankou = won.some((w) => ids(w).includes('sanankou'))
+    ? ` {{yaku:sanankou}} is allowed in an open hand: it asks for three triplets you drew yourself, and the called set is not one of them.`
+    : ''
+  if (c.node.furiten) {
+    const text = `After the call the hand is {{furiten}}, because one of its winning tiles is in your own discards. It can only win by {{tsumo}}, with ${series(grouped(won).map(([n]) => n), 'or')}.`
+    return { text: text + sanankou, partial: true }
+  }
+  const either = won.filter((w) => w.ron > 0)
+  const drawn = won.filter((w) => w.ron <= 0)
+  if (drawn.length === 0 && dead.length === 0) {
+    const groups = grouped(either)
+    const text = groups.length === 1 ? `The hand keeps a yaku after the call: ${groups[0][0]}.` : `The hand keeps a yaku after the call: ${series(groups.map(([n, ws]) => `${n} on ${tiles(ws)}`), 'and')}.`
+    return { text: text + sanankou, partial: false }
+  }
+  const parts: string[] = []
+  for (const [n, ws] of grouped(either)) parts.push(`${tiles(ws)} wins with ${n}, by {{ron}} or {{tsumo}}`)
+  for (const [n, ws] of grouped(drawn)) {
+    const why = n.includes('sanankou') ? `: taken by {{ron}}, that triplet counts as an open one and the hand is left with no yaku` : ''
+    parts.push(`${tiles(ws)} wins with ${n} only if you draw it yourself${why}`)
+  }
+  if (dead.length) parts.push(`${tiles(dead)} completes the shape but gives no yaku at all`)
+  const text = `After the call the yaku depends on the winning tile ({{atozuke}}). ${parts.map((p) => p[0].toUpperCase() + p.slice(1)).join('. ')}. If someone discards a tile you cannot take, you are {{furiten}} until your next draw.`
+  return { text: text + sanankou, partial: true }
+}
+
 const KAN_WORD: Record<KanChoice['type'], string> = { ankan: '{{ankan}}', kakan: '{{kakan}}', minkan: '{{daiminkan}}' }
 
 /** "暗槓 ankan of [[1111z]]". */
@@ -538,15 +592,17 @@ export function explainCall(a: CallAnalysis, chosen: CallChoice): Explanation {
     const cCalls = c.action !== 'pass'
     if (bCalls && !cCalls) {
       const yaku = topYaku(bc)
+      const after = yakuAfterCall(bc)
       const odds = `it wins ${about(b.winProb)} of the time instead of ${pct(c.winProb)}`
       let text: string
       if (b.shanten < c.shanten) {
         text = `Calling ${called} takes the hand from ${shantenWord(c.shanten)} to ${shantenWord(b.shanten)}: ${odds}.`
-        if (yaku) text += ` The hand keeps a yaku after the call: ${yaku}.`
+        if (after.text) text += ` ${after.text}`
       } else {
         // The count does not move (a hand counted towards 七対子 chiitoitsu, or
         // a set that was already complete in the count), but the hand does.
         text = `Calling ${called} does not bring the hand a step closer to tenpai: it is ${shantenWord(b.shanten)} either way. What changes is how it can be finished: ${yaku ? `${yaku} is now its yaku, and ` : ''}once it is open every other set can be taken from a discard as well as drawn. So ${odds}.`
+        if (after.partial) text += ` ${after.text}`
       }
       if (hopeless(c)) text += ` Open, it is worth about ${pts(b.winPoints)}.`
       else if (b.winPoints < c.winPoints) text += ` Open, it is worth about ${pts(b.winPoints)} against about ${pts(c.winPoints)} closed, so you trade value for speed and come out ahead.`
@@ -565,6 +621,9 @@ export function explainCall(a: CallAnalysis, chosen: CallChoice): Explanation {
         let text = `Closed, this hand ${wins(bc)}. After the call it ${hopeless(cc) ? 'almost never wins' : `wins ${pct(cc.winProb)} but only for about ${pts(cc.winPoints)}`}: {{riichi}}, {{uradora}} and the other closed-hand han are gone.`
         if (cc.shanten >= bc.shanten) text += ` The call does not even bring the hand closer to tenpai.`
         else if (bc.shanten <= 1 && bc.ukeire >= 14) text += ` The hand was already close with a wide shape, so staying {{menzen}} costs little speed.`
+        // A tenpai that cannot take every one of its tiles by ron is part of why the call is worth less.
+        const after = yakuAfterCall(cc)
+        if (after.partial) text += ` ${after.text}`
         points.push({ title: 'Value is worth more here', text, weight: gap })
       }
       if (threatened) {

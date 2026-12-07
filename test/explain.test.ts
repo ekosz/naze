@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { analyzePosition, playSession } from '../src/api'
-import { analyzeTurn } from '../src/ai/evaluate'
-import { explainDealIn, explainTurn } from '../src/ai/explain'
+import { analyzeCall, analyzeTurn } from '../src/ai/evaluate'
+import { explainCall, explainDealIn, explainTurn } from '../src/ai/explain'
 import { scenario } from '../src/ai/scenario'
 import type { ScenarioSpec } from '../src/ai/scenario'
+import { kindOf } from '../src/engine/tiles'
 
 /** What an explanation must never say, whatever the position. */
 const NONSENSE: [RegExp, string][] = [
@@ -120,6 +121,40 @@ describe('explanations', () => {
     const singles = a.candidates.filter((c) => [1, 9, 12, 17, 30].includes(c.kind)).map((c) => c.ev)
     expect(Math.max(...singles) - Math.min(...singles)).toBeLessThan(200)
     for (const p of explainTurn(a, loose).points) expect(p.title).not.toBe('Goes backwards')
+  })
+
+  it('says which winning tiles an open tenpai can only take by tsumo', () => {
+    // South seat with [[999m13p11777s4s22z]], offered [[2p]] by the player on the left. The call
+    // makes a tenpai on [[1s]] and [[2z]]: [[2z]] is a yaku by ron, [[1s]] is 三暗刻 by tsumo alone.
+    const { obs } = scenario({
+      hand: '999m13p11777s4s22z2m',
+      indicators: '9p',
+      turn: 9,
+      seat: 1,
+      dealer: 0,
+      discards: { 0: '3z3z4z4z1m1m2m2m', 1: '3z4z6z7z1z5z8p8p', 2: '6z6z7z7z8m8m7m7m', 3: '1z1z5z5z1p1p9p9p' },
+    })
+    obs.hand = obs.hand.slice(0, -1)
+    obs.drawn = null
+    const seen = new Set([...obs.hand, ...obs.doraIndicators, ...obs.discards.flat().map((d) => d.tile)])
+    const offered = [40, 41, 42, 43].find((t) => !seen.has(t))!
+    const pair = [9, 11].map((k) => obs.hand.find((t) => kindOf(t) === k)!) as [number, number]
+    const a = analyzeCall(obs, { seat: 1, tile: offered, from: 0, ron: false, pon: [], chii: [pair], minkan: false })
+    const chii = a.choices.find((c) => c.action === 'chii')!
+    const pass = a.choices.find((c) => c.action === 'pass')!
+    expect(chii.follow!.node.waits.map((w) => [w.kind, w.ron > 0, w.tsumo > 0])).toEqual([
+      [18, false, true],
+      [28, true, true],
+    ])
+    expect(a.best).toBe(chii)
+    const text = explainCall(a, pass)
+      .points.map((p) => p.text)
+      .join(' ')
+    expect(text).toContain('[[2z]] wins with {{yaku:yakuhai-jikaze}}, by {{ron}} or {{tsumo}}')
+    expect(text).toContain('[[1s]] wins with {{yaku:sanankou}} only if you draw it yourself')
+    expect(text).toContain('{{atozuke}}')
+    expect(text).not.toContain('{{yaku:sanankou}} or {{yaku:yakuhai-jikaze}}')
+    check(text)
   })
 
   it('reads sensibly over a hand played badly and well by turns', () => {
