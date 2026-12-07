@@ -253,13 +253,15 @@ export const TUNING = {
   /** Multiplier on how readily a hand that is not tenpai folds to a new threat. */
   foldWeight: 1,
   /** 1: the tile being discarded counts towards furiten of the hand it leaves. */
-  furiten: 0,
+  furiten: 1,
   /** 1: 本場 honba is added to what an opponent's win costs. */
-  honba: 0,
+  honba: 1,
   /** 1: in the lookahead a deal-in ends the hand, instead of only costing points. */
   dealEnds: 0,
   /** 1: the step-back discount applies to winnings only, not to sticks and deal-ins. */
   stepCosts: 0,
+  /** 1: a closed hand that reaches tenpai may stay silent at its real value (ron included when it has a yaku). */
+  damaLeaf: 0,
   /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
   placement: 0,
   /** Score gap, per square root of hands left, at which being ahead is about 73% to stay ahead. */

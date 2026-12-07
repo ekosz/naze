@@ -172,6 +172,21 @@ function ronBias(ctx: OffenseCtx, k: Kind): number {
   return bias
 }
 
+/** Riichi-only han: what a hand loses by staying silent. */
+const RIICHI_YAKU = new Set<YakuId>(['riichi', 'double-riichi', 'ippatsu'])
+
+/**
+ * What a riichi-mode win would be worth undeclared: the same hand one han
+ * lower, or nothing if riichi was its only yaku.
+ */
+function silentWorth(ctx: OffenseCtx, result: WinResult, tsumo: boolean): number {
+  if (!result.yaku.some((y) => !RIICHI_YAKU.has(y.id))) return 0
+  const lost = result.yaku.filter((y) => RIICHI_YAKU.has(y.id)).reduce((n, y) => n + y.han, 0)
+  const base = result.yakuman ? result.base : basePoints(result.han - lost, result.fu, 0)
+  const pay = payment(base, ctx.isDealer, tsumo, ctx.honba)
+  return ctx.stakes.active ? ctx.stakes.win(pay, tsumo, ctx.pot) : pay.total + ctx.pot
+}
+
 function scoreWin(ctx: OffenseCtx, counts: number[], k: Kind, tsumo: boolean): { points: number; result: WinResult | null } {
   let dora = ctx.meldDora
   for (let j = 0; j < 34; j++) if (counts[j] && ctx.doraValue[j]) dora += counts[j] * ctx.doraValue[j]
@@ -266,6 +281,10 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
   let pv = 0
   let pvTsumo = 0
   let liveTotal = 0
+  // The same hand undeclared (riichi mode only).
+  let pSilent = 0
+  let pvSilent = 0
+  const silent = ctx.mode === 'riichi' && TUNING.damaLeaf > 0
   const kappa = 3 * RON_FACTOR[ctx.mode]
   const waitKinds: Kind[] = []
   for (let k = 0; k < 34; k++) {
@@ -297,6 +316,19 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
       pRon += r
       pv += r * ronPoints
     }
+    if (silent) {
+      const quietTsumo = tsumo.result ? silentWorth(ctx, tsumo.result, true) : 0
+      const quietRon = !node.furiten && ron.result ? silentWorth(ctx, ron.result, false) : 0
+      if (quietTsumo > 0) {
+        pSilent += rate
+        pvSilent += rate * quietTsumo
+      }
+      if (quietRon > 0) {
+        const r = rate * 3 * RON_FACTOR.dama * ronBias(ctx, k)
+        pSilent += r
+        pvSilent += r * quietRon
+      }
+    }
     const shown = ron.result ?? tsumo.result
     if (shown) {
       yakuWeight += liveK
@@ -318,9 +350,10 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
   const a = { f: 0, h: 0, tp: 1, rk: 0 }
   const b = { f: 0, h: 0, tp: 1, rk: 0 }
   // B's chance to win and its winnings. For a riichi hand, B is "do not declare":
-  // the hand can still win by tsumo, for about half as much (one han less).
-  const pB = riichi ? Math.min(0.9, pTsumo) : p
-  const pvB = riichi ? pvTsumo * 0.5 : pv
+  // the hand one han lower, with ron only if it has another yaku (or, without
+  // the damaLeaf switch, tsumo only at about half the value).
+  const pB = silent ? Math.min(0.9, pSilent) : riichi ? Math.min(0.9, pTsumo) : p
+  const pvB = silent ? pvSilent : riichi ? pvTsumo * 0.5 : pv
   for (let t = 1; t <= T; t++) {
     const i = T - t
     const sigma = ctx.sigma[i] ?? 1

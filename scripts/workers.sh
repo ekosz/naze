@@ -29,7 +29,11 @@ run_workers() {
   cg="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)"
   while [ "$cg" != "/sys/fs/cgroup" ] && [ -n "$cg" ]; do
     if [ -r "$cg/memory.max" ] && [ "$(cat "$cg/memory.max")" != "max" ]; then
-      local room=$(( ($(cat "$cg/memory.max") - $(cat "$cg/memory.current")) / 1048576 ))
+      # Count what cannot be reclaimed. memory.current also includes the page
+      # cache, which the kernel gives back under pressure.
+      local held
+      held=$(awk '$1 == "anon" || $1 == "kernel" || $1 == "shmem" { n += $2 } END { print n + 0 }' "$cg/memory.stat")
+      local room=$(( ($(cat "$cg/memory.max") - held) / 1048576 ))
       if [ "$limit_mb" -eq 0 ] || [ "$room" -lt "$limit_mb" ]; then limit_mb=$room; fi
     fi
     cg=$(dirname "$cg")
