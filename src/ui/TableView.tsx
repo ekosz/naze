@@ -6,7 +6,8 @@ import { placements } from '../engine/match'
 import { type Meld, limitName } from '../engine/yaku'
 import { useUi } from './context'
 import { DRILL_LABEL, type DrillTheme, type Game } from './game'
-import { TermLink } from './Markup'
+import { explainDealIn } from '../ai/explain'
+import { Markup, TermLink } from './Markup'
 import { Tile } from './Tile'
 
 const POSITION = ['bottom', 'right', 'top', 'left'] as const
@@ -65,7 +66,7 @@ function Plate({ game, seat }: { game: Game; seat: number }): ReactNode {
   const active = round.phase === 'turn' && round.turn === seat
   const callout = game.callout && game.callout.seat === seat ? game.callout : null
   return (
-    <div className={`plate${active ? ' plate-active' : ''}`}>
+    <div className={`plate${active ? ' plate-active' : ''}${p.riichi > 0 ? ' plate-riichi' : ''}`}>
       <span className={`wind${wind === 0 ? ' wind-oya' : ''}`} title={wind === 0 ? '親 oya (dealer)' : `${WIND_KANJI[wind]} ${WIND_ROMAJI[wind]}`}>
         {WIND_KANJI[wind]}
       </span>
@@ -79,7 +80,12 @@ function Plate({ game, seat }: { game: Game; seat: number }): ReactNode {
         )}
       </span>
       <span className="plate-score">{p.score.toLocaleString('en-US')}</span>
-      {p.riichi > 0 && <span className="stick" title="立直 riichi" />}
+      {p.riichi > 0 && (
+        <span className="plate-riichi-tag" title="立直 riichi: this hand is tenpai and locked">
+          <span className="stick" />
+          <span lang="ja">立直</span>
+        </span>
+      )}
       {callout && (
         <span className="callout" key={callout.key}>
           <span lang="ja">{callout.jp}</span> <i>{callout.romaji}</i>
@@ -216,6 +222,61 @@ function Hand({ game }: { game: Game }): ReactNode {
   )
 }
 
+/**
+ * Someone is in 立直 riichi. Loudest when it has just been declared and my
+ * next discard is the first one against it: that is the discard that deals
+ * into 一発 ippatsu, and the moment the hand has to be reconsidered.
+ */
+function RiichiAlert({ game }: { game: Game }): ReactNode {
+  const round = game.round
+  if (round.phase === 'end' || game.searching) return null
+  const seats = game.riichiSeats()
+  if (seats.length === 0) return null
+  const name = (seat: number): ReactNode => {
+    const rel = relativeSeat(game.human, seat)
+    return (
+      <b key={seat} title={rel.en}>
+        <span lang="ja">{rel.jp}</span> <i>{rel.romaji}</i>
+      </b>
+    )
+  }
+  const list = (xs: number[]): ReactNode => xs.map((seat, i) => [i > 0 ? (i === xs.length - 1 ? ' and ' : ', ') : '', name(seat)])
+  const fresh = seats.filter((x) => x.fresh).map((x) => x.seat)
+  const old = seats.filter((x) => !x.fresh).map((x) => x.seat)
+  const mine = !!game.pendingTurn && !round.players[game.human].riichi
+  return (
+    <div className={`riichi-alert${fresh.length ? ' riichi-alert-new' : ''}`} role="status" key={fresh.join()}>
+      <span className="riichi-alert-mark" lang="ja">
+        立直
+      </span>
+      <span>
+        {fresh.length > 0 ? (
+          <>
+            {list(fresh)} just declared <TermLink id="riichi" />.{' '}
+            {mine ? (
+              <>
+                This is your first discard since: a deal-in now also pays <TermLink id="ippatsu" />.
+              </>
+            ) : (
+              'Your next discard is the first one against it.'
+            )}
+            {old.length > 0 && (
+              <>
+                {' '}
+                {list(old)} {old.length > 1 ? 'are' : 'is'} in riichi too.
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            {list(old)} {old.length > 1 ? 'are' : 'is'} in <TermLink id="riichi" />.
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
 function Actions({ game }: { game: Game }): ReactNode {
   const { numbers } = useUi()
   const round = game.round
@@ -254,8 +315,17 @@ function Actions({ game }: { game: Game }): ReactNode {
           </button>
         )}
         {o.riichiDiscards.length > 0 && (
-          <button type="button" className={`act act-riichi${turn.riichiMode ? ' act-on' : ''}`} onClick={() => game.toggleRiichiMode()} disabled={asking}>
+          <button
+            type="button"
+            className={`act act-riichi${turn.riichiMode ? ' act-on' : ''}`}
+            onClick={() => game.toggleRiichiMode()}
+            disabled={asking}
+            aria-pressed={turn.riichiMode}
+            title="Declare riichi: press, then choose the tile to discard with it"
+          >
+            <span className="stick" />
             <span lang="ja">立直</span> <i>riichi</i>
+            {turn.riichiMode && <span className="act-cancel">cancel</span>}
           </button>
         )}
         {kans.map((k) => (
@@ -264,7 +334,13 @@ function Actions({ game }: { game: Game }): ReactNode {
           </button>
         ))}
         <span className="actions-note">
-          {turn.riichiMode ? 'Choose the tile to declare riichi with.' : game.round.players[game.human].riichi ? 'You are in riichi.' : 'Your turn: choose a discard.'}
+          {turn.riichiMode
+            ? 'Now choose the tile to declare riichi with.'
+            : game.round.players[game.human].riichi
+              ? 'You are in riichi.'
+              : o.riichiDiscards.length > 0
+                ? 'You can be tenpai: declare riichi with the button, or just choose a discard.'
+                : 'Your turn: choose a discard.'}
         </span>
       </div>
     )
@@ -425,6 +501,16 @@ function Result({ game }: { game: Game }): ReactNode {
           )
         })
       )}
+      {r.wins
+        .filter((w) => w.from === game.human && game.lastThrow)
+        .map((w) => {
+          const text = explainDealIn(game.lastThrow!.analysis, game.lastThrow!.candidate, w.seat)
+          return text ? (
+            <p className="result-note" key={w.seat}>
+              <b>Why that dealt in.</b> <Markup text={text} />
+            </p>
+          ) : null
+        })}
       {r.uraIndicators.length > 0 && (
         <p className="result-ura">
           <TermLink id="uradora" /> indicators:{' '}
@@ -472,11 +558,14 @@ function Result({ game }: { game: Game }): ReactNode {
         <button type="button" className="btn btn-primary" onClick={() => game.continueHands()}>
           {game.match ? (game.match.finished ? 'New hanchan' : 'Next hand') : 'Next hand'}
         </button>
-        {!game.match && (
-          <button type="button" className="btn" onClick={() => game.replayHand()} title="Deal the same tiles again and try other choices">
-            Replay this hand
-          </button>
-        )}
+        <button
+          type="button"
+          className="btn"
+          onClick={() => game.replayHand()}
+          title={game.match ? 'Take this result back, deal the same tiles again and try other choices' : 'Deal the same tiles again and try other choices'}
+        >
+          Replay this hand
+        </button>
       </div>
     </div>
   )
@@ -521,6 +610,7 @@ export function TableView({ game }: { game: Game }): ReactNode {
         <Seat game={game} seat={game.human} />
         {round.phase === 'end' && <Result game={game} />}
       </div>
+      <RiichiAlert game={game} />
       <Actions game={game} />
       <Hand game={game} />
     </div>

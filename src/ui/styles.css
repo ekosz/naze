@@ -319,8 +319,10 @@ p {
 
 .tile-row {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: flex-end;
-  gap: 1px;
+  gap: 2px 1px;
   vertical-align: middle;
   margin: 0 2px;
 }
@@ -440,6 +442,33 @@ p {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   color: #d6e3da;
+}
+
+.plate-riichi {
+  border-color: var(--blunder);
+  box-shadow: 0 0 0 2px rgba(229, 72, 77, 0.35);
+}
+
+.plate-riichi.plate-active {
+  box-shadow: 0 0 0 2px rgba(229, 72, 77, 0.35), 0 0 0 4px rgba(233, 180, 76, 0.3);
+}
+
+.plate-riichi-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--blunder);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.plate-riichi-tag .stick {
+  width: 22px;
+  height: 5px;
 }
 
 .stick {
@@ -644,10 +673,93 @@ p {
   color: #04200f;
 }
 
-.act-riichi.act-on {
+/* The one button that is easy to miss and costly to miss: it is only there on the turns it can be used. */
+.act-riichi {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
+  font-size: 17px;
+  font-weight: 750;
+  padding: 9px 20px;
+  box-shadow: 0 0 0 0 rgba(233, 180, 76, 0.6);
+  animation: riichi-ready 1.6s ease-out infinite;
+}
+
+.act-riichi .stick {
+  width: 30px;
+  box-shadow: 0 0 0 1px rgba(29, 21, 3, 0.35);
+}
+
+.act-riichi:hover:not(:disabled) {
+  border-color: #fff;
+}
+
+.act-riichi.act-on {
+  animation: none;
+  background: var(--panel-2);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(233, 180, 76, 0.45);
+}
+
+.act-cancel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+@keyframes riichi-ready {
+  0% {
+    box-shadow: 0 0 0 0 rgba(233, 180, 76, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgba(233, 180, 76, 0);
+  }
+}
+
+/* ---------- someone is in riichi ---------- */
+
+.riichi-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(229, 72, 77, 0.55);
+  border-left: 4px solid var(--blunder);
+  background: rgba(229, 72, 77, 0.1);
+  font-size: 14px;
+}
+
+.riichi-alert-mark {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--blunder);
+  color: #fff;
+  font-weight: 700;
+}
+
+.riichi-alert-new {
+  background: rgba(229, 72, 77, 0.2);
+  border-color: var(--blunder);
+  font-size: 15px;
+  animation: riichi-new 0.9s ease-out 3;
+}
+
+@keyframes riichi-new {
+  0% {
+    box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(229, 72, 77, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .act-riichi,
+  .riichi-alert-new {
+    animation: none;
+  }
 }
 
 .act-pass {
@@ -739,6 +851,16 @@ p {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.result-note {
+  padding: 8px 10px;
+  border-left: 3px solid var(--blunder);
+  border-radius: 6px;
+  background: rgba(229, 72, 77, 0.08);
+  font-size: 14px;
+  line-height: 1.6;
+  --pt: 20px;
 }
 
 .result-deltas {
@@ -914,6 +1036,32 @@ p {
   line-height: 1.65;
 }
 
+.point-fold summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.9;
+}
+
+.point-fold summary:hover {
+  color: var(--text);
+}
+
+.point-fold[open] summary {
+  margin-bottom: 2px;
+}
+
+.review-then {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  --pt: 19px;
+}
+
 .review-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -1054,6 +1202,25 @@ p {
   font-weight: 700;
   color: #0c1118;
   cursor: pointer;
+}
+
+.past {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.past-row {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  align-items: start;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.past-name {
+  line-height: 28px;
+  white-space: nowrap;
 }
 
 .decision-open {

@@ -32,7 +32,10 @@ pnpm dev            # http://localhost:5183
 - **Progress.** How your decisions graded, points given up per decision, and which concepts the
   lost points trace back to.
 - **Hints, in two steps.** First what kind of decision this is, then the tile.
-- **Replay this hand.** The same deal again, to try the other line.
+- **Go back.** Any decision can be selected again, in this hand or an earlier one of the hanchan,
+  and the table put back to that moment to try the other line: the same deal, the same opponents'
+  moves. "Replay this hand" does it from the first tile. A hand played again is not counted twice
+  in Progress.
 
 ## How a move is judged
 

@@ -66,6 +66,18 @@ export interface Decision {
   chosenKan: KanChoice | null
   /** The player took the move back after seeing the explanation. */
   retried: boolean
+  /** How many of my moves had been played in this hand when the decision came up: where a replay stops. */
+  at: number
+}
+
+/** A hand of the 半荘 hanchan that has been played: enough to deal it again and replay it to any decision. */
+export interface HandRecord {
+  /** The match as it stood when the hand was dealt (null for a single hand). */
+  matchBefore: MatchState | null
+  seed: number
+  /** Every move I made, in order. The other seats replay themselves from the seed. */
+  log: (TurnAction | CallAction)[]
+  decisions: Decision[]
 }
 
 export interface Review {
@@ -134,6 +146,18 @@ export class Game {
   pendingCall: { call: CallOptions; analysis: CallAnalysis | null } | null = null
   review: Review | null = null
   decisions: Decision[] = []
+  /** Every move I have made in this hand, in order (see HandRecord). */
+  log: (TurnAction | CallAction)[] = []
+  /** The earlier hands of this hanchan, oldest first. */
+  past: HandRecord[] = []
+  /** The hand on the table can be dealt again and replayed (not one a drill dropped me into). */
+  replayable = true
+  /** A hand being played again: it teaches, but it is not counted twice. */
+  practice = false
+  /** My last discard with its analysis, kept so a deal-in can be explained. */
+  lastThrow: { analysis: TurnAnalysis; candidate: Candidate } | null = null
+  /** Opponents whose 立直 riichi I have already had to discard against. */
+  riichiFaced = new Set<number>()
   callout: Callout | null = null
   /** 'hand': play hands through. 'drill': jump to one decision with a clear answer. */
   mode: 'hand' | 'drill' = 'hand'
@@ -209,6 +233,11 @@ export class Game {
     this.pendingCall = null
     this.review = null
     this.decisions = []
+    this.log = []
+    this.replayable = true
+    this.practice = false
+    this.riichiFaced = new Set()
+    this.lastThrow = null
     this.callout = null
     this.apply = null
     this.attempted = false
@@ -221,6 +250,7 @@ export class Game {
   nextHand(): void {
     this.mode = 'hand'
     this.match = null
+    this.past = []
     this.start(Math.floor(Math.random() * 2 ** 31))
   }
 
@@ -228,14 +258,119 @@ export class Game {
   startHanchan(): void {
     this.mode = 'hand'
     this.match = newMatch(Math.floor(Math.random() * 4))
+    this.past = []
     this.start(Math.floor(Math.random() * 2 ** 31))
   }
 
   /** The next hand of the hanchan, or of the single-hand series. */
   continueHands(): void {
-    if (this.match && !this.match.finished) this.start(Math.floor(Math.random() * 2 ** 31))
-    else if (this.match) this.startHanchan()
+    if (this.match && !this.match.finished) {
+      // Keep the hand just played, so any of its decisions can be gone back to.
+      this.past = [...this.past, { matchBefore: this.matchBefore, seed: this.seed, log: this.log, decisions: this.decisions }]
+      this.start(Math.floor(Math.random() * 2 ** 31))
+    } else if (this.match) this.startHanchan()
     else this.nextHand()
+  }
+
+  // ------------------------------------------------------------- going back
+
+  /** Can the table be put back to where this decision was made? */
+  canRewind(d: Decision): boolean {
+    if (this.mode !== 'hand' || this.searching) return false
+    if (this.decisions.includes(d)) return this.replayable
+    return this.past.some((h) => h.decisions.includes(d))
+  }
+
+  /** The move has been played and the table has moved on from it. */
+  isPast(d: Decision): boolean {
+    if (!this.decisions.includes(d)) return true
+    if (this.review?.needsAnswer && this.review.decision === d) return false
+    return this.log.length > d.at || this.round.phase === 'end'
+  }
+
+  /** The table no longer shows the hand this decision was made with: an earlier turn, or an earlier hand. */
+  isOld(d: Decision): boolean {
+    return this.decisions[this.decisions.length - 1] !== d
+  }
+
+  /**
+   * Put the table back to the moment of a decision, in this hand or an
+   * earlier one of the hanchan, and let it be answered again. The hand is
+   * dealt again from its seed and my moves up to that point are replayed; the
+   * other seats, being a function of the seed, do what they did. Everything
+   * after that point is dropped: from here the hanchan is played afresh.
+   */
+  rewindTo(d: Decision): void {
+    if (!this.canRewind(d)) return
+    const earlier = this.past.findIndex((h) => h.decisions.includes(d))
+    const rec: HandRecord = earlier >= 0 ? this.past[earlier] : { matchBefore: this.matchBefore, seed: this.seed, log: this.log, decisions: this.decisions }
+    if (earlier >= 0) this.past = this.past.slice(0, earlier)
+    this.replay(rec, d.at)
+  }
+
+  /** Deal a recorded hand again and replay the first `moves` of my moves. */
+  private replay(rec: HandRecord, moves: number): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.match = rec.matchBefore
+    this.matchBefore = rec.matchBefore
+    this.seed = rec.seed
+    const round = new Round(rec.matchBefore ? roundOptions(rec.matchBefore, rec.seed) : { seed: rec.seed })
+    this.table = { round, human: this.human, styles: defaultStyles(this.human) }
+    const keep = rec.log.slice(0, moves)
+    this.riichiFaced = new Set()
+    let n = 0
+    for (;;) {
+      if (round.phase === 'end') break
+      if (round.phase === 'turn' && round.turn === this.human) {
+        const opts = round.turnOptions()
+        if (round.players[this.human].riichi && !opts.canTsumo) {
+          round.playTurn({ type: 'discard', tile: opts.discards[0] })
+          continue
+        }
+        if (n >= keep.length) break
+        const move = keep[n++] as TurnAction
+        if (move.type === 'discard') this.faceRiichi()
+        round.playTurn(move)
+        continue
+      }
+      if (round.phase !== 'turn' && round.callOptions().some((o) => o.seat === this.human)) {
+        if (n >= keep.length) break
+        stepTable(this.table, keep[n++] as CallAction)
+        continue
+      }
+      stepTable(this.table)
+    }
+    this.log = keep
+    this.lastThrow = null
+    this.decisions = rec.decisions.filter((x) => x.at < moves)
+    this.replayable = true
+    this.practice = true
+    this.mode = 'hand'
+    this.pendingTurn = null
+    this.pendingCall = null
+    this.review = null
+    this.callout = null
+    this.apply = null
+    this.attempted = false
+    this.counted = false
+    this.notify()
+    this.schedule(0)
+  }
+
+  /** Whoever is in riichi now has been discarded against once this move is made. */
+  private faceRiichi(): void {
+    this.round.players.forEach((p, seat) => {
+      if (seat !== this.human && p.riichi) this.riichiFaced.add(seat)
+    })
+  }
+
+  /** Opponents in 立直 riichi, and whether my next discard is the first one against it. */
+  riichiSeats(): { seat: number; fresh: boolean }[] {
+    const out: { seat: number; fresh: boolean }[] = []
+    this.round.players.forEach((p, seat) => {
+      if (seat !== this.human && p.riichi) out.push({ seat, fresh: !this.riichiFaced.has(seat) })
+    })
+    return out
   }
 
   // ------------------------------------------------------------- drills
@@ -265,6 +400,13 @@ export class Game {
     const round = new Round({ seed: this.seed })
     this.table = { round, human: this.human, styles: defaultStyles(this.human) }
     this.decisions = []
+    this.log = []
+    this.past = []
+    // The evaluator plays my seat up to the drill position, so there are no moves of mine to replay.
+    this.replayable = false
+    this.practice = false
+    this.riichiFaced = new Set()
+    this.lastThrow = null
     this.callout = null
     this.apply = null
     this.attempted = false
@@ -335,8 +477,11 @@ export class Game {
     this.notify()
   }
 
+  /** Deal the same tiles again. In a hanchan this takes the hand's result back. */
   replayHand(): void {
+    this.match = this.matchBefore
     this.start(this.seed)
+    this.practice = true
   }
 
   get round(): Round {
@@ -369,6 +514,7 @@ export class Game {
 
   private stepBots(humanCall?: CallAction): void {
     const round = this.round
+    if (humanCall) this.log.push(humanCall)
     const before = round.players.map((p) => ({ melds: p.melds.length, kans: p.melds.filter((m) => m.type !== 'chii' && m.type !== 'pon').length, riichi: p.riichi }))
     stepTable(this.table, humanCall)
     for (let s = 0; s < 4; s++) {
@@ -399,6 +545,7 @@ export class Game {
     if (!r || this.counted) return
     this.counted = true
     if (this.match && this.mode === 'hand') this.match = applyRound(this.match, this.round)
+    if (this.practice) return
     this.stats.hands++
     if (r.wins.some((w) => w.seat === this.human)) this.stats.wins++
     if (r.wins.some((w) => w.from === this.human)) this.stats.dealIns++
@@ -415,6 +562,7 @@ export class Game {
       // In riichi there is nothing to decide: the draw goes straight out.
       this.notify()
       this.timer = setTimeout(() => {
+        this.faceRiichi()
         round.playTurn({ type: 'discard', tile: opts.discards[0] })
         this.countHand()
         this.notify()
@@ -454,12 +602,13 @@ export class Game {
     return GRADE_ORDER.indexOf(grade) >= at
   }
 
-  private record(d: Omit<Decision, 'id' | 'retried'>): Decision {
-    const decision: Decision = { ...d, id: this.nextId++, retried: false }
+  private record(d: Omit<Decision, 'id' | 'retried' | 'at'>): Decision {
+    const decision: Decision = { ...d, id: this.nextId++, retried: false, at: this.log.length }
     if (!this.attempted) {
       // Only the first answer to a position counts.
       this.attempted = true
       this.decisions.push(decision)
+      if (this.practice) return decision
       this.stats.decisions++
       this.stats.byGrade[d.grade]++
       this.stats.lost += d.loss
@@ -543,6 +692,14 @@ export class Game {
   private playTurn(action: TurnAction): void {
     const round = this.round
     const wasRiichi = round.players[this.human].riichi
+    if (action.type === 'discard') {
+      this.faceRiichi()
+      const a = this.pendingTurn?.analysis
+      const thrown = action.tile
+      const c = a?.candidates.find((x) => x.kind === kindOf(thrown) && x.aka === isAka(thrown) && x.riichi === !!action.riichi)
+      this.lastThrow = a && c ? { analysis: a, candidate: c } : null
+    }
+    this.log.push(action)
     round.playTurn(action)
     if (!wasRiichi && round.players[this.human].riichi) this.say(this.human, '立直', 'riichi')
     if (action.type === 'tsumo') this.say(this.human, 'ツモ', 'tsumo')

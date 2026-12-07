@@ -6,9 +6,11 @@ import { termsIn } from '../ai/explain'
 import type { GradeId } from '../ai/params'
 import { makeView, relativeSeat } from '../ai/view'
 import { shanten } from '../engine/shanten'
-import { countsOfTiles, kindStr } from '../engine/tiles'
-import type { Decision, Game } from './game'
+import { WIND_KANJI, WIND_ROMAJI, countsOfTiles, kindStr } from '../engine/tiles'
+import type { Decision, Game, HandRecord } from './game'
 import { Markup, TermLink, TileRow } from './Markup'
+import { Tile } from './Tile'
+import { useUi } from './context'
 
 export const GRADE_LABEL: Record<GradeId, string> = {
   best: 'Best',
@@ -119,12 +121,35 @@ function CallNumbers({ a, d }: { a: CallAnalysis; d: Decision }): ReactNode {
   )
 }
 
+/** The tiles a decision was made with, for one read after the table has moved on. */
+function HandThen({ d }: { d: Decision }): ReactNode {
+  const { numbers } = useUi()
+  const rest = d.hand.filter((t) => t !== d.drawn).sort((a, b) => a - b)
+  return (
+    <div className="review-then">
+      <span className="concepts-label">Your hand then</span>
+      <span className="tile-row">
+        {rest.map((t) => (
+          <Tile key={t} id={t} small showNumber={numbers} />
+        ))}
+        {d.drawn !== null && (
+          <>
+            <span className="tile-gap" />
+            <Tile id={d.drawn} small showNumber={numbers} />
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
 function ReviewCard({ game }: { game: Game }): ReactNode {
   const review = game.review
   if (!review) return null
   const d = review.decision
   const e = d.explanation
   const terms = termsIn(e).filter((id) => !id.startsWith('yaku:'))
+  const canGoBack = !review.needsAnswer && game.canRewind(d) && game.isPast(d)
   return (
     <section className={`card review grade-${e.grade}`}>
       <div className="review-head">
@@ -147,16 +172,28 @@ function ReviewCard({ game }: { game: Game }): ReactNode {
       <p className="review-headline">
         <Markup text={e.headline} />
       </p>
-      {e.points.map((p, i) => (
-        <div className="point" key={i}>
-          <h4>
-            <Markup text={p.title} />
-          </h4>
-          <p>
-            <Markup text={p.text} />
-          </p>
-        </div>
-      ))}
+      {!review.needsAnswer && game.isOld(d) && <HandThen d={d} />}
+      {e.points.map((p, i) =>
+        p.fold ? (
+          <details className="point point-fold" key={`${d.id}.${i}`}>
+            <summary>
+              <Markup text={p.title} />
+            </summary>
+            <p>
+              <Markup text={p.text} />
+            </p>
+          </details>
+        ) : (
+          <div className="point" key={i}>
+            <h4>
+              <Markup text={p.title} />
+            </h4>
+            <p>
+              <Markup text={p.text} />
+            </p>
+          </div>
+        ),
+      )}
       {review.needsAnswer && (
         <div className="review-buttons">
           <button type="button" className="btn btn-primary" onClick={() => game.retry()}>
@@ -167,6 +204,13 @@ function ReviewCard({ game }: { game: Game }): ReactNode {
           </button>
           <button type="button" className="btn btn-quiet" onClick={() => game.keep()}>
             Play mine anyway
+          </button>
+        </div>
+      )}
+      {canGoBack && (
+        <div className="review-buttons">
+          <button type="button" className={e.grade === 'best' ? 'btn btn-quiet' : 'btn'} onClick={() => game.rewindTo(d)} title="Put the table back to this decision and choose again. What was played after it is dropped.">
+            {e.grade === 'best' ? 'Replay from here' : 'Go back and choose again'}
           </button>
         </div>
       )}
@@ -297,28 +341,70 @@ function Situation({ game }: { game: Game }): ReactNode {
   )
 }
 
+function Chips({ game, decisions }: { game: Game; decisions: Decision[] }): ReactNode {
+  return (
+    <div className="decisions">
+      {decisions.map((d) => (
+        <button
+          type="button"
+          key={d.id}
+          className={`decision badge-${d.grade}${game.review?.decision === d ? ' decision-open' : ''}`}
+          onClick={() => game.showDecision(d)}
+          title={`Turn ${d.turn}: ${GRADE_LABEL[d.grade]}`}
+        >
+          {d.turn}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** "東1局 ton 1", with the 本場 honba count when there is one. */
+function HandName({ h }: { h: HandRecord }): ReactNode {
+  const m = h.matchBefore
+  if (!m) return null
+  const wind = m.kyoku < 4 ? 0 : 1
+  return (
+    <span className="past-name">
+      <span lang="ja">
+        {WIND_KANJI[wind]}
+        {(m.kyoku % 4) + 1}局
+      </span>{' '}
+      <i>
+        {WIND_ROMAJI[wind]} {(m.kyoku % 4) + 1}
+      </i>
+      {m.honba > 0 && <span className="muted"> · {m.honba} 本場</span>}
+    </span>
+  )
+}
+
 function DecisionList({ game }: { game: Game }): ReactNode {
-  if (game.decisions.length === 0) return null
+  const past = game.past.filter((h) => h.decisions.length > 0)
+  if (game.decisions.length === 0 && past.length === 0) return null
   const lost = game.decisions.reduce((s, d) => s + d.loss, 0)
+  const canGoBack = game.mode === 'hand' && (game.replayable || past.length > 0)
   return (
     <section className="card">
       <h3 className="card-title">This hand</h3>
-      <div className="decisions">
-        {game.decisions.map((d) => (
-          <button
-            type="button"
-            key={d.id}
-            className={`decision badge-${d.grade}${game.review?.decision === d ? ' decision-open' : ''}`}
-            onClick={() => game.showDecision(d)}
-            title={`Turn ${d.turn}: ${GRADE_LABEL[d.grade]}`}
-          >
-            {d.turn}
-          </button>
-        ))}
-      </div>
+      <Chips game={game} decisions={game.decisions} />
       <p className="muted">
-        {game.decisions.length} decisions, about {pts(lost)} points of expected value given up. Select one to read it again.
+        {game.decisions.length} {game.decisions.length === 1 ? 'decision' : 'decisions'}, about {pts(lost)} points of expected value given up. Select one to read it again
+        {canGoBack ? ', or to go back to it and choose differently.' : '.'}
       </p>
+      {past.length > 0 && (
+        <>
+          <h3 className="card-title">Earlier hands</h3>
+          <div className="past">
+            {past.map((h, i) => (
+              <div className="past-row" key={i}>
+                <HandName h={h} />
+                <Chips game={game} decisions={h.decisions} />
+              </div>
+            ))}
+          </div>
+          <p className="muted">Going back to an earlier hand replays the hanchan from that decision.</p>
+        </>
+      )}
     </section>
   )
 }
