@@ -16,12 +16,15 @@ for name in names:
         have.append(name)
 
 # The set has red fives for pinzu and souzu only. Make the manzu one by
-# colouring the black strokes of the plain five (the paths with no fill).
+# colouring the black strokes of the plain five (the paths with no fill) in
+# the red the set's own red fives use.
+RED = '#d71e1e'
 five = os.path.join(dst, '5m.svg')
 if os.path.exists(five):
     text = open(five, encoding='utf8').read()
     head, body = text.split('</defs>', 1) if '</defs>' in text else ('', text)
-    body = re.sub(r'<path (?![^>]*\bfill=)', '<path fill="#b93c3c" ', body)
+    body = re.sub(r'<path (?![^>]*\bfill=)', f'<path fill="{RED}" ', body)
+    body = body.replace('#b93c3c', RED)
     open(os.path.join(dst, 'r5m.svg'), 'w', encoding='utf8').write(head + ('</defs>' if head else '') + body)
     have.append('r5m')
 print(f'{len(have)} of {len(names) + 1} tiles installed; missing: {sorted(set(names + ["r5m"]) - set(have))}')

@@ -6,8 +6,8 @@ import { type Kind, type TileId, isAka, kindKanji, kindOf, kindRomaji, numOf, su
  * Any face that is not in the folder is drawn by the code below instead.
  */
 const IMAGES = import.meta.glob('../assets/tiles/*.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
-// 東 南 西 北 白 發 中
-const HONOR_FILE = ['E', 'S', 'W', 'N', 'T', 'H', 'R']
+// 東 南 西 北 白 發 中. In the set's naming H is the blank 白, R the green 發, T the red 中.
+const HONOR_FILE = ['E', 'S', 'W', 'N', 'H', 'R', 'T']
 
 function fileOf(kind: Kind, aka: boolean): string {
   const suit = suitOf(kind)
