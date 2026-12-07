@@ -89,6 +89,7 @@ pnpm calibrate 3000           # danger model against what really happens, next t
 pnpm selfplay 2000            # table statistics of the computer players
 pnpm arena 100 16             # the evaluator in seat 0 against the bots (hands per process, processes)
 pnpm hanchan 20 16            # the same over whole hanchan: average placement, 1st-4th shares
+./scripts/ab-parallel.sh 110 28 --hands --b=riskWeight=1.2   # two versions of the evaluator on the same deals
 ```
 
 ## Rules at this table

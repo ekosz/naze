@@ -8,7 +8,7 @@ import { TUNING } from '../src/ai/params'
 import { arg, has, playMatch, policyFromArgs, progress, setKnobs } from './play'
 
 const N = Number(process.argv[2] ?? 20)
-const FROM = Number(arg('from') ?? 0)
+const FROM = Number(arg('from') ?? 0) + Number(arg('offset') ?? 0)
 setKnobs({ ...TUNING }, arg('set'))
 const policy = policyFromArgs()
 

@@ -5,7 +5,7 @@
 import { writeFileSync } from 'node:fs'
 import { botCall, botTurn } from '../src/ai/bot'
 import { defaultStyles } from '../src/ai/driver'
-import { analyzeCall, analyzeTurn, bestCallAction, bestTurnAction } from '../src/ai/evaluate'
+import { type TurnAnalysis, analyzeCall, analyzeTurn, bestCallAction, bestTurnAction } from '../src/ai/evaluate'
 import { TUNING } from '../src/ai/params'
 import { type CallAction, Round } from '../src/engine/game'
 import { type MatchState, applyRound, newMatch, placements, roundOptions } from '../src/engine/match'
@@ -37,7 +37,8 @@ export interface HandStats {
 
 const STYLES = defaultStyles(0)
 
-export function playRound(round: Round, policy: Policy): HandStats {
+/** `watch` sees every discard decision the evaluator makes, before it is played. */
+export function playRound(round: Round, policy: Policy, watch?: (a: TurnAnalysis) => void): HandStats {
   const before = round.players.map((p) => p.score)
   let decisions = 0
   let ms = 0
@@ -58,6 +59,7 @@ export function playRound(round: Round, policy: Policy): HandStats {
       else {
         const a = analyzeTurn(round.observe(0), opts)
         timed(a.ms)
+        watch?.(a)
         if (a.best.plan === 'fold' && !a.kanBest) folds++
         round.playTurn(bestTurnAction(a, opts))
       }

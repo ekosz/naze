@@ -13,7 +13,7 @@ import { Round } from '../src/engine/game'
 import { arg, has, playRound, policyFromArgs, progress, setKnobs } from './play'
 
 const N = Number(process.argv[2] ?? 200)
-const FROM = Number(arg('from') ?? 0)
+const FROM = Number(arg('from') ?? 0) + Number(arg('offset') ?? 0)
 setKnobs({ ...TUNING }, arg('set'))
 const policy = policyFromArgs()
 

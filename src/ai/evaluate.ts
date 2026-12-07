@@ -685,7 +685,7 @@ function finalize(cands: Candidate[]): Candidate[] {
 export function analyzeTurn(obs: Observation, opts: TurnOptions): TurnAnalysis {
   const t0 = performance.now()
   const view = makeView(obs)
-  const threats = assessThreats(view)
+  const threats = assessThreats(view, TUNING.quietTenpai)
   const setup: EvalSetup = {
     view,
     threats,
@@ -861,7 +861,7 @@ export interface CallAnalysis {
 export function analyzeCall(obs: Observation, call: CallOptions): CallAnalysis {
   const t0 = performance.now()
   const view = makeView(obs)
-  const threats = assessThreats(view)
+  const threats = assessThreats(view, TUNING.quietTenpai)
   const called = kindOf(call.tile)
   const choices: CallChoice[] = []
   const canRiichiLater = view.menzen && obs.scores[view.me] >= 1000

@@ -127,6 +127,32 @@ each opponent, 30% to one already in riichi; that raises both my winnings and wh
 cost me. A 加槓 kakan also pays the chance of 槍槓 chankan, taken from the danger model, and a
 大明槓 daiminkan is treated as a call: it opens the hand and must clear the call margin.
 
+### Placement
+
+A 半荘 hanchan is won on the final order, not on points, so near the end the two come apart: 2,000
+points that take you past the player ahead are worth far more than 2,000 that leave the order as
+it was, and a deal-in to the player just behind costs more than the same deal-in to the leader.
+
+Every amount the evaluator handles is a transfer between the four scores: my win (by tsumo from
+everyone, by ron averaged over who might pay), a deal-in to one particular seat, one particular
+opponent's tsumo. From South 3 each transfer is valued as
+
+```
+U(scores after) - U(scores now)      U = (1 - w) x my score + w x 10,000 x places beaten
+```
+
+with w = 0.75 in South 3 and 1 in South 4. "Places beaten" counts each opponent as a smooth
+chance of finishing ahead of them: a gap is safer the larger it is and the fewer hands are left.
+When the transfer ends the match (a win in South 4 by anyone but a dealer who carries on, or a
+player going below zero) the count is exact, ties going to the seat nearer the first dealer. With
+w = 0 the value is the points themselves, so single hands and the East round are untouched.
+`src/ai/stakes.ts` holds all of it, and the explanation gains a point, "The score", that names the
+gap being played for.
+
+Measured (see below), this is worth about 0.04 of a place over the last two hands. With it on, the
+evaluator in South 4 wins less often and deals in more, and still places better: it stops taking
+cheap wins that lock in a bad place and stops fearing deal-ins that change nothing.
+
 ## Where the numbers come from
 
 Every constant is in `src/ai/params.ts` with its source.
@@ -177,7 +203,10 @@ hundred hanchan, cannot tell two versions apart.
 
 ## Known limits
 
-- **It plays for points, not placement.** No オーラス oorasu targets, no ラス回避 rasu-kaihi.
+- **Placement is weighed only from South 3.** Earlier hands are played for points. Adding South 2
+  measured slightly better and South 1 slightly worse, neither clearly. Points changing hands
+  between two opponents (the leader dealing in to the player behind me) are not modelled, and
+  neither is what a dealer's 連荘 renchan is worth.
 - **Going back a shanten is discounted by hand.** The tree finds tegawari only at the root, so it
   sees every improving draw of a slow hand but not all of a faster one's. Without a correction
   (`STEP_BACK_DISCOUNT`) it went backwards too often. Close to tenpai the tree is nearly exact and

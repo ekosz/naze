@@ -170,7 +170,7 @@ export function pointsForHan(han: number, dealer: boolean): number {
   return v * (dealer ? 1.5 : 1)
 }
 
-export function assessThreats(view: View): Threat[] {
+export function assessThreats(view: View, quietTenpai = 1): Threat[] {
   const obs = view.obs
   const out: Threat[] = []
   for (let seat = 0; seat < 4; seat++) {
@@ -209,7 +209,7 @@ export function assessThreats(view: View): Threat[] {
       notes.push(`${openMelds} open meld${openMelds > 1 ? 's' : ''}`, ...est.notes)
     } else {
       kind = 'quiet'
-      tenpai = TENPAI_BY_MELDS[0][turnIndex]
+      tenpai = TENPAI_BY_MELDS[0][turnIndex] * quietTenpai
       value = isDealer ? DAMA_RON_VALUE.dealer : DAMA_RON_VALUE.child
     }
 

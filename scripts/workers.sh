@@ -18,7 +18,7 @@ run_workers() {
 
   # One batch at a time. The pattern is anchored on the node binary so that it
   # matches workers only, not a shell whose command line mentions the scripts.
-  local busy='^[^ ]*node --max-old-space-size=[0-9]+ .*scripts/(arena|hanchan|ab)[.]ts'
+  local busy='^[^ ]*node --max-old-space-size=[0-9]+ .*scripts/(arena|hanchan|ab|predict)[.]ts'
   if pgrep -f "$busy" > /dev/null; then
     echo "another arena, hanchan or ab batch is still running:" >&2
     pgrep -af "$busy" | head -3 | cut -c1-160 >&2

@@ -263,6 +263,13 @@ export const TUNING = {
   /** 1: a closed hand that reaches tenpai may stay silent at its real value (ron included when it has a yaku). */
   damaLeaf: 1,
   /**
+   * Multiplier on the chance that a closed opponent who has not declared
+   * riichi is tenpai (黙聴 damaten). 1 is the Tenhou 鳳凰卓 figure. The computer
+   * players here almost always declare, so against them the true figure is
+   * near 0; this knob measures how much of the evaluator's caution that is.
+   */
+  quietTenpai: 1,
+  /**
    * 1: at an exhaustive draw, pay and receive what the 3,000 pool really gives
    * for the number of other players expected to be tenpai, and charge a folded
    * hand its noten payment too. 0: a flat TENPAI_AT_DRAW_VALUE for being tenpai.

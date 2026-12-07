@@ -4,7 +4,7 @@
  * most of the luck is shared, this resolves far smaller differences than two
  * separate runs.
  *
- *   tsx scripts/ab.ts <pairs> --b=knob=value[,knob=value] [--a=...] [--hands] [--from=K] [--json]
+ *   tsx scripts/ab.ts <pairs> --b=knob=value[,knob=value] [--a=...] [--hands] [--from=K] [--offset=K] [--json]
  *
  * By default each pair is a whole hanchan and the measure is seat 0's
  * placement (lower is better). With --hands each pair is a single hand and
@@ -22,7 +22,7 @@ import { newMatch, placements } from '../src/engine/match'
 import { type HandStats, arg, has, playFrom, playMatch, playRound, policyFromArgs, progress, setKnobs } from './play'
 
 const N = Number(process.argv[2] ?? 20)
-const FROM = Number(arg('from') ?? 0)
+const FROM = Number(arg('from') ?? 0) + Number(arg('offset') ?? 0)
 const HANDS = has('hands')
 const base = { ...TUNING }
 const policy = policyFromArgs()
