@@ -3,11 +3,10 @@
 #   scripts/hanchan-parallel.sh <hanchan per process> <processes> [flags...]
 set -euo pipefail
 per=${1:-10}; procs=${2:-8}; shift 2 || true
+cd "$(dirname "$0")/.."
+. scripts/workers.sh
 dir=$(mktemp -d)
-for i in $(seq 0 $((procs - 1))); do
-  pnpm -s tsx scripts/hanchan.ts "$per" --from=$((i * per)) --json "$@" > "$dir/$i.json" &
-done
-wait
+run_workers scripts/hanchan.ts "$per" "$procs" "$dir" "$@" || { rm -rf "$dir"; exit 1; }
 node -e '
 const fs = require("fs"); const dir = process.argv[1];
 let n = 0, hands = 0; const who = [0,1,2,3].map(() => ({place:[0,0,0,0],score:0,win:0,dealIn:0}));

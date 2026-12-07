@@ -3,11 +3,10 @@
 #   scripts/arena-parallel.sh <hands per process> <processes> [arena flags...]
 set -euo pipefail
 per=${1:-150}; procs=${2:-8}; shift 2 || true
+cd "$(dirname "$0")/.."
+. scripts/workers.sh
 dir=$(mktemp -d)
-for i in $(seq 0 $((procs - 1))); do
-  pnpm -s tsx scripts/arena.ts "$per" --from=$((i * per)) --json "$@" > "$dir/$i.json" &
-done
-wait
+run_workers scripts/arena.ts "$per" "$procs" "$dir" "$@" || { rm -rf "$dir"; exit 1; }
 node -e '
 const fs = require("fs"); const dir = process.argv[1];
 let n = 0, draws = 0; const who = [0,1,2,3].map(() => ({win:0,dealIn:0,riichi:0,called:0,points:0,tenpai:0,winPts:0,folds:0}));

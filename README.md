@@ -84,7 +84,8 @@ Tools for working on the evaluator itself:
 pnpm try                      # rank and explain a set of hand-built positions
 pnpm calibrate 3000           # danger model against what really happens, next to the published table
 pnpm selfplay 2000            # table statistics of the computer players
-pnpm arena 100 28             # the evaluator in seat 0 against the bots (hands per process, processes)
+pnpm arena 100 16             # the evaluator in seat 0 against the bots (hands per process, processes)
+scripts/hanchan-parallel.sh 20 16   # the same over whole hanchan: average placement, 1st-4th shares
 ```
 
 ## Rules at this table

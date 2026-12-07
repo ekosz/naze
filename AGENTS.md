@@ -12,7 +12,8 @@ pnpm typecheck
 pnpm naze ...     # the trainer without a browser, JSON out (see scripts/naze.ts)
 pnpm try          # rank and explain hand-built positions
 pnpm calibrate    # danger model against simulated outcomes and the published table
-pnpm arena 100 28 # evaluator in seat 0 against the bots: hands per process, processes
+pnpm arena 100 16 # evaluator in seat 0 against the bots: hands per process, processes
+scripts/hanchan-parallel.sh 20 16   # the same over whole hanchan, judged by placement
 ```
 
 To try a change without the UI, use `pnpm naze play --seed N --actions ...`: a session is a pure
@@ -48,6 +49,11 @@ sees an `Observation` (one seat's view), never the round.
   `evaluate.ts`, `danger.ts` or `params.ts`, run `pnpm test` (the positions in
   `test/evaluate.test.ts` are ones theory agrees on) and `pnpm arena`. Fewer than about 2,000
   hands tells you nothing: one hand swings thousands of points.
+- **One batch of workers at a time.** `arena-parallel.sh` and `hanchan-parallel.sh` refuse to
+  start while another batch runs, cap each worker's heap (about 200 MB each) and scale down to fit
+  the memory limit of the shell they run in. Two uncapped batches of 28 once filled a 32 GB agent
+  slice and the kernel killed the session. Stop a batch by stopping its runner; do not bypass
+  `scripts/workers.sh`.
 - **No sampling in the evaluator.** The same position must always get the same numbers.
 - **Explanations are contrasts.** `explain.ts` says why one move beats another from the parts of
   their values. A new part of the value needs its sentence there.
