@@ -141,11 +141,29 @@ before a block is broken; first to a good-wait tenpai declares riichi; so does a
 is cheap to do; a far hand folds against a riichi with genbutsu, safest tile first; a good-wait
 tenpai chases a riichi; the dora is kept.
 
-`pnpm arena` plays the evaluator's first choice in seat 0 against the three computer players. On
-2,800 hands it scores about the same as they do in points per hand, with a lower win rate, larger
-wins and a similar deal-in rate. It is not yet clearly stronger than them, and it should be. The
-computer players fold readily against a riichi, so at this table hands run long (28% end in a draw,
-against 16% in real play) and riichi-and-wait is rewarded more than it would be against people.
+The real test is play. `scripts/hanchan-parallel.sh` puts the evaluator's first choice in one seat
+against the three computer players for whole 半荘 hanchan (East 1 to South 4, scores carried, the
+seat rotating through the four starting positions) and reports where it finishes:
+
+| 560 hanchan, 5,940 hands | Average place | 1st | 2nd | 3rd | 4th | Average final score |
+|---|---|---|---|---|---|---|
+| Evaluator | 2.32 | 28.6% | 28.2% | 26.3% | 17.0% | 27,430 |
+| Computer player 1 | 2.55 | 23.0% | 25.0% | 26.3% | 25.7% | 24,155 |
+| Computer player 2 | 2.52 | 25.5% | 24.5% | 22.9% | 27.1% | 24,777 |
+| Computer player 3 | 2.62 | 22.9% | 22.3% | 24.6% | 30.2% | 23,440 |
+
+Break-even is 2.50 and one standard error on 560 hanchan is 0.047, so 2.32 is nearly four standard
+errors better. With a computer player in the same seat the figure is 2.51 (2,000 hanchan). Per hand
+the evaluator wins about as often as they do (18.1%) and deals in no more (8.8%); the difference is
+that its wins are larger and it comes last far less often.
+
+Two cautions. The computer players are simple, so this shows the evaluator is sound, not that it
+is strong by human standards. And they fold readily against a riichi, so at this table 28% of hands
+end in a draw against 16% in real play, which rewards riichi-and-wait more than people would.
+
+`pnpm arena` is the same match one hand at a time, for finer statistics (riichi rate, call rate,
+tenpai at the draw). One hand swings thousands of points: fewer than about 2,000 hands, or a few
+hundred hanchan, cannot tell two versions apart.
 
 ## Known limits
 
