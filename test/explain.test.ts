@@ -157,6 +157,44 @@ describe('explanations', () => {
     check(text)
   })
 
+  it('does not call a loose 東 as good a discard as a loose 西 for the dealer', () => {
+    // East round, dealer: a set of 東 is two han, 白 or 中 one, 西 none. The figures cannot tell them apart.
+    const { obs, opts } = scenario({ hand: '2379m45p3378s1357z', indicators: '9s', turn: 1, dealer: 0 })
+    const a = analyzeTurn(obs, opts)
+    const of = (kind: number) => explainTurn(a, a.candidates.find((c) => c.kind === kind)!)
+    const west = of(29)
+    expect(west.headline).toBe('Best move: [[3z]].')
+    expect(west.points[0].title).toBe('Which honor goes first')
+    expect(west.points[0].text).toContain('[[3z]], then [[5z]] and [[7z]], then [[1z]]')
+    const east = of(27)
+    expect(east.headline).not.toContain('Best move')
+    expect(east.points[0].text).toContain('So [[3z]] would normally go before [[1z]].')
+  })
+
+  it('throws the loose tile from a hand of four pairs, not one of a pair', () => {
+    // 23m 78m 2p 55p 77p 99p 334s at turn 6: 2 away as 七対子 chiitoitsu, 3 away as a wide ordinary
+    // hand. Throwing the 2p keeps both; throwing a 7p keeps only the ordinary hand.
+    const { obs, opts } = scenario({
+      hand: '2378m205p7799p34s3s',
+      indicators: '6m',
+      turn: 6,
+      dealer: 2,
+      discards: { 0: '4z3z7z6z4z', 1: '1p3z1s4z1z', 2: '8s5m6s5z7z6z', 3: '6p8p1z7z1z6z' },
+    })
+    obs.wallRemaining = 47
+    const a = analyzeTurn(obs, opts)
+    const loose = a.candidates.find((c) => c.kind === 10)!
+    const pair = a.candidates.find((c) => c.kind === 15)!
+    expect(loose.ev).toBeGreaterThan(pair.ev)
+    expect(['best', 'good']).toContain(loose.grade)
+    // Whichever is thrown, the reason given is about the two kinds of hand, never a bare "close call".
+    for (const c of [pair, a.candidates.find((x) => x.kind === 21)!]) {
+      const e = explainTurn(a, c)
+      expect(e.points.some((p) => p.title === 'Close call')).toBe(false)
+      expect(e.points.map((p) => p.text).join(' ')).toContain('{{yaku:chiitoitsu}}')
+    }
+  })
+
   it('reads sensibly over a hand played badly and well by turns', () => {
     const seed = 2024
     const actions: string[] = []

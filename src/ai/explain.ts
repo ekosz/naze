@@ -12,13 +12,13 @@
  *   {{genbutsu}}    a glossary term, shown as 現物 genbutsu and clickable
  */
 
-import { shantenKokushi, shantenStandard } from '../engine/shanten'
+import { shantenChiitoi, shantenKokushi, shantenStandard } from '../engine/shanten'
 import { type Kind, isHonor, isYaochuu, kindStr, kindsStr } from '../engine/tiles'
 import type { YakuId } from '../engine/yaku'
 import { BLOCK_RANK, type Block, blockOf, countBlocks, describeBlock, parseBlocks } from './blocks'
 import type { Threat } from './danger'
 import type { CallAnalysis, CallChoice, Candidate, KanChoice, TurnAnalysis } from './evaluate'
-import { type GradeId, threatSoon } from './params'
+import { GRADES, type GradeId, threatSoon } from './params'
 import { relativeSeat } from './view'
 
 export interface Point {
@@ -74,6 +74,9 @@ function threatWord(t: Threat): string {
   if (t.kind === 'open') return `'s open hand (tenpai ${about(t.tenpai)} of the time)`
   return ` (silently tenpai ${about(t.tenpai)} of the time: {{dama}})`
 }
+
+/** The margin inside which a move is graded "best". */
+const GRADE_BEST = GRADES[0].max
 
 const GRADE_WORD: Record<GradeId, string> = {
   best: 'Best',
@@ -158,33 +161,50 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
     out.push({ title: 'Push this hand', text, weight: gap * 0.8 })
   }
 
-  // ---- 国士無双 kokushi against an ordinary hand
+  // ---- two kinds of hand: 国士無双 kokushi or 七対子 chiitoitsu against an ordinary one
   const sameSide = b.plan === 'push'
   // The two discards play two different hands, and their shanten counts are
   // not steps of the same road: neither "goes back" on the other.
-  const kokushiOf = (x: Candidate): number => x.node.yaku.get('kokushi') ?? 0
-  const orphans = kokushiOf(b) >= 0.5 && kokushiOf(c) < 0.5 ? b : kokushiOf(c) >= 0.5 && kokushiOf(b) < 0.5 ? c : null
-  if (sameSide && orphans) {
-    const plain = orphans === b ? c : b
-    const kept = a.view.counts.slice()
-    kept[orphans.kind]--
-    let kinds = 0
-    let pair = false
-    for (let k = 0; k < 34; k++) {
-      if (!isYaochuu(k) || kept[k] === 0) continue
-      kinds++
-      if (kept[k] >= 2) pair = true
+  type Form = 'kokushi' | 'chiitoitsu' | 'ordinary'
+  const formOf = (x: Candidate): Form => ((x.node.yaku.get('kokushi') ?? 0) >= 0.5 ? 'kokushi' : (x.node.yaku.get('chiitoitsu') ?? 0) >= 0.5 ? 'chiitoitsu' : 'ordinary')
+  const forms = sameSide && formOf(b) !== formOf(c)
+  if (forms) {
+    const played = (x: Candidate): string => {
+      const kept = a.view.counts.slice()
+      kept[x.kind]--
+      const form = formOf(x)
+      const t = tile(x.kind, x.aka)
+      if (form === 'kokushi') {
+        let kinds = 0
+        let pair = false
+        for (let k = 0; k < 34; k++) {
+          if (!isYaochuu(k) || kept[k] === 0) continue
+          kinds++
+          if (kept[k] >= 2) pair = true
+        }
+        return `${t} goes for {{yaku:kokushi}}: with ${kinds} of the thirteen terminal and honor kinds${pair ? ' and a pair among them' : ''} it is ${shantenWord(shantenKokushi(kept))}, and it ${wins(x)}`
+      }
+      if (form === 'chiitoitsu') {
+        const pairs = kept.filter((n) => n >= 2).length
+        return `${t} keeps it for {{yaku:chiitoitsu}}: with ${pairs} pairs it is ${shantenWord(shantenChiitoi(kept))}, but only ${x.ukeire} live tiles bring it closer, and it ${wins(x)}`
+      }
+      return `${t} plays it as an ordinary hand of four sets and a pair: ${shantenWord(shantenStandard(kept, 0))}, with ${x.ukeire} live tiles that bring it closer, and it ${wins(x)}`
     }
-    const other = a.view.counts.slice()
-    other[plain.kind]--
-    let text = `This hand can be counted two ways. It holds ${kinds} of the thirteen terminal and honor kinds${pair ? ' with a pair among them' : ''}, so as {{yaku:kokushi}} it is ${shantenWord(shantenKokushi(kept))}; as an ordinary hand it is ${shantenWord(shantenStandard(other, 0))}. ${tile(orphans.kind, orphans.aka)} gives up the ordinary hand to go for kokushi, which ${wins(orphans)}. ${tile(plain.kind, plain.aka)} plays the ordinary hand, which ${wins(plain)}.`
-    if (gap <= 110) text += ` From ${kinds} kinds the two are close: either is a reasonable way to play it.`
-    else text += orphans === b ? ` The 役満 yakuman is rare, but large enough to come out ahead here.` : ` A yakuman that rare does not pay for giving up the ordinary hand.`
-    out.push({ title: '{{yaku:kokushi}} or an ordinary hand', text, weight: gap })
+    let text = `This hand can be counted two ways. ${played(b)}. ${played(c)}.`
+    const special = formOf(b) === 'ordinary' ? formOf(c) : formOf(b)
+    if (special === 'kokushi') {
+      if (gap <= 110) text += ` The two are close: either is a reasonable way to play it.`
+      else text += formOf(b) === 'kokushi' ? ` The 役満 yakuman is rare, but large enough to come out ahead here.` : ` A yakuman that rare does not pay for giving up the ordinary hand.`
+    } else if (formOf(b) === 'ordinary') {
+      text += ` Chiitoitsu is nearer by the count, but every step of it needs one of the three other copies of a single tile, and it always ends waiting on one ({{tanki}}). The ordinary hand is further off and wider at every step.`
+    } else if (formOf(c) === 'ordinary') {
+      text += ` The ordinary hand is too far behind for its width to make up the step.`
+    }
+    out.push({ title: `{{yaku:${special === 'ordinary' ? 'chiitoitsu' : special}}} or an ordinary hand`, text, weight: gap })
   }
 
   // ---- speed
-  if (sameSide && !orphans) {
+  if (sameSide && !forms) {
     const bBlock = blockOf(blocks, b.kind)
     const cBlock = blockOf(blocks, c.kind)
     if (c.shanten > b.shanten && c.stepsBack > b.stepsBack) {
@@ -246,6 +266,17 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
       if (b.mode === 'open' && a.view.counts[c.kind] === 2 && a.view.counts[b.kind] !== 2) {
         parts.push(`${tc} breaks the ${tiles([c.kind, c.kind])} pair ({{toitsu}}). This hand is best finished by calling ({{naki}}), and then a pair is worth more than usual: it can be completed by {{pon}} from any player, where a run can only be called from the player on your left.`)
       }
+      {
+        // The worse discard gives up a second way to count the hand that the better one keeps.
+        const keptB = a.view.counts.slice()
+        keptB[b.kind]--
+        const keptC = a.view.counts.slice()
+        keptC[c.kind]--
+        const pairsB = shantenChiitoi(keptB)
+        if (b.mode !== 'open' && pairsB < shantenChiitoi(keptC) && pairsB <= b.shanten) {
+          parts.push(`${tc} breaks a pair, and with it a second road the hand had: with ${keptB.filter((n) => n >= 2).length} pairs it is also ${shantenWord(pairsB)} as {{yaku:chiitoitsu}}, which ${tb} keeps alongside the ordinary hand.`)
+        }
+      }
       if (parts.length === 0) parts.push(`No single step shows it, but added up over the rest of the hand ${tb} wins ${about(b.winProb)} of the time and ${tc} ${about(c.winProb)}.`)
       const intro = near
         ? `Both discards accept about the same number of tiles now (${b.ukeire} and ${c.ukeire}), but they lead to different hands.`
@@ -256,7 +287,7 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
 
   // ---- value
   const valueGap = (b.winPoints - c.winPoints) * Math.min(b.winProb, c.winProb)
-  if (sameSide && !orphans && b.winPoints - c.winPoints > 300 && valueGap > gap * 0.2) {
+  if (sameSide && !forms && b.winPoints - c.winPoints > 300 && valueGap > gap * 0.2) {
     const tb = tile(b.kind, b.aka)
     const tc = tile(c.kind, c.aka)
     // Where the extra value comes from, most telling first.
@@ -493,6 +524,41 @@ export function explainDealIn(a: TurnAnalysis, c: Candidate, winner: number): st
   return text
 }
 
+/** Han a set of this honor is worth to me: none for a guest wind, one for a dragon or a wind of mine, two for 連風牌. */
+function setHan(a: TurnAnalysis, k: Kind): number {
+  if (!isHonor(k)) return 0
+  return (k >= 31 ? 1 : 0) + (k === a.view.bakaze ? 1 : 0) + (k === a.view.jikaze ? 1 : 0)
+}
+
+/**
+ * Loose honors that the figures cannot tell apart, put in the order they are
+ * usually thrown. The lookahead gives a loose 役牌 yakuhai only the few points
+ * its next draw or two are worth, well inside the margin for "as good", so
+ * here the convention says more than the number does, and says why.
+ */
+function honorOrder(a: TurnAnalysis, chosen: Candidate): { point: Point; first: Kind[]; later: Kind[] } | null {
+  const loose = (c: Candidate): boolean => isHonor(c.kind) && a.view.counts[c.kind] === 1 && !c.riichi
+  if (!loose(chosen)) return null
+  const kinds = [...new Set(a.candidates.filter((c) => loose(c) && (c === chosen || c.grade === 'best')).map((c) => c.kind))]
+  const groups = [0, 1, 2].map((han) => kinds.filter((k) => setHan(a, k) === han).sort((x, y) => x - y)).filter((g) => g.length)
+  if (groups.length < 2) return null
+  const worth = ['nothing ({{otakaze}})', 'one han', 'two han (it is both {{bakaze}} and {{jikaze}})']
+  const sets = [...groups].reverse().map((g, i) => {
+    const names = series(g.map((k) => tile(k)), 'or')
+    return i === 0 ? `To you a set of ${names} would be worth ${worth[setHan(a, g[0])]}` : `${names} ${worth[setHan(a, g[0])]}`
+  })
+  const order = groups.map((g) => series(g.map((k) => tile(k)), 'and')).join(', then ')
+  const mine = setHan(a, chosen.kind)
+  const first = groups[0]
+  let text = `The figures put these loose honors within about ${GRADE_BEST} points of each other, too close for them to call. The usual order does: ${order}. ${sets.join(', ')}. A {{yakuhai}} pair can also be called from anyone, which a loose one may become.`
+  if (setHan(a, first[0]) < mine) text += ` So ${series(first.map((k) => tile(k)), 'or')} would normally go before ${tile(chosen.kind)}.`
+  return {
+    point: { title: 'Which honor goes first', text, weight: 0 },
+    first: setHan(a, first[0]) < mine ? first : [],
+    later: kinds.filter((k) => setHan(a, k) > mine),
+  }
+}
+
 /** Explain the player's discard against the evaluator's choice. */
 export function explainTurn(a: TurnAnalysis, chosen: Candidate): Explanation {
   const best = a.best
@@ -517,7 +583,11 @@ export function explainTurn(a: TurnAnalysis, chosen: Candidate): Explanation {
     if (rival) for (const p of points) p.text = p.text.replace(/\bYou backed off\b/, 'Backing off would be a mistake').replace(/\bYou give up\b/, 'That gives up')
     // Other discards that come out the same, so the player is not left
     // wondering whether theirs was the only right answer.
-    const equals = a.candidates.filter((c) => c !== chosen && c !== best && c.grade === 'best' && c.kind !== chosen.kind).slice(0, 3)
+    const honors = honorOrder(a, chosen)
+    // An honor that is usually kept longer is not offered as "just as good", whatever the figures say.
+    const equals = a.candidates
+      .filter((c) => c !== chosen && c !== best && c.grade === 'best' && c.kind !== chosen.kind && !honors?.later.includes(c.kind))
+      .slice(0, 3)
     const names = equals.map(label)
     const also = names.length ? ` ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} are` : `${names[0]} is`} just as good.` : ''
     let why = ''
@@ -534,8 +604,13 @@ export function explainTurn(a: TurnAnalysis, chosen: Candidate): Explanation {
     return {
       grade: 'best',
       loss: chosen.loss,
-      headline: (chosen === best ? `Best move: ${label(chosen)}.` : `${label(chosen)} is as good as ${label(best)}.`) + also,
-      points: rival ? [{ title: why, text: points.map((p) => p.text).join(' '), weight: 0, fold: true }] : [],
+      headline:
+        (honors?.first.length
+          ? `${label(chosen)} comes out as well as any discard here.`
+          : chosen === best || honors?.later.includes(best.kind)
+            ? `Best move: ${label(chosen)}.`
+            : `${label(chosen)} is as good as ${label(best)}.`) + also,
+      points: [...(honors ? [honors.point] : []), ...(rival ? [{ title: why, text: points.map((p) => p.text).join(' '), weight: 0, fold: true }] : [])],
     }
   }
   const points = contrast(a, best, chosen)

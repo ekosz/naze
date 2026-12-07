@@ -259,8 +259,8 @@ interface PlanEval {
   mode: Mode
   wantsToCall: boolean
   score: number
-  /** The other way this hand could be played (closed, or by calling), when there are two. */
-  other?: PlanEval
+  /** The other ways this hand could be played (closed, as an ordinary hand only, by calling). */
+  others?: PlanEval[]
 }
 
 interface EvalSetup {
@@ -345,6 +345,7 @@ function makeCtx(
     pushProb: curve.pushProb,
     baseProb: curve.baseProb,
     riichiPushProb: riichiCurve.pushProb,
+    yakuhai: setup.yakuhai,
   }
 }
 
@@ -399,8 +400,12 @@ function evalPlans(
   const ctx = makeCtx(setup, closedMode, false, aka, opponentCurve(view, threats, draws, opts.riichiNow), beam, `${closedMode}:${aka}:${opts.riichiNow ? 1 : 0}`)
   ctx.committed = opts.riichiNow
   const sOpen = shantenStandard(counts, 0)
-  const openCtx = (): OffenseCtx =>
-    makeCtx(setup, 'open', true, aka, opponentCurve(view, threats, draws, false), beamFor(sOpen, opts.narrow), `fake:${aka}`)
+  const openCtx = (): OffenseCtx => {
+    const c = makeCtx(setup, 'open', true, aka, opponentCurve(view, threats, draws, false), beamFor(sOpen, opts.narrow), `fake:${aka}`)
+    // A hand planned open takes its yakuhai set the same way a closed one may.
+    if (TUNING.yakuhaiPon) c.pon = c
+    return c
+  }
   if (!opts.riichiNow && sClosed > 0) {
     // Staying closed still allows a pon of a yakuhai pair.
     ctx.pon = openCtx()
@@ -413,8 +418,19 @@ function evalPlans(
     const nodeOpen = evalNode(ctxOpen, counts, 0)
     const score = planValue(nodeOpen, draws, ctxOpen.tenpaiValue)
     const open: PlanEval = { node: nodeOpen, ctx: ctxOpen, mode: 'open', wantsToCall: true, score }
-    if (score > best.score) best = { ...open, other: best }
-    else best.other = open
+    if (score > best.score) best = { ...open, others: [best] }
+    else best.others = [open]
+  }
+  if (TUNING.ordinaryPlan && !opts.riichiNow && sClosed > 0 && sOpen > sClosed) {
+    // Counted as chiitoitsu or kokushi the hand is closer than as an ordinary
+    // hand, and the closed tree above follows only that count. The same tiles
+    // are also an ordinary hand, often a much wider one: value that too.
+    const ctxStd = makeCtx(setup, closedMode, false, aka, opponentCurve(view, threats, draws, false), beamFor(sOpen, opts.narrow), `std:${closedMode}:${aka}`)
+    ctxStd.ordinary = true
+    ctxStd.pon = openCtx()
+    ctxStd.yakuhai = setup.yakuhai
+    const nodeStd = evalNode(ctxStd, counts, 0)
+    best.others = [...(best.others ?? []), { node: nodeStd, ctx: ctxStd, mode: closedMode, wantsToCall: false, score: planValue(nodeStd, draws, ctxStd.tenpaiValue) }]
   }
   return best
 }
@@ -629,11 +645,13 @@ function buildCandidate(a: BuildArgs): Candidate {
   setup.gone = near ? k : null
   const plan = evalPlans(setup, counts, a.akaAfter, { riichiNow: a.riichi, allowRiichiLater: a.allowRiichiLater, narrow: a.narrow })
   let cand = candidateFor(a, plan)
-  if (TUNING.planByValue && plan.other) {
+  if (TUNING.planByValue) {
     // The plan is chosen by the number the discard is graded on, with the far-hand
     // correction and tegawari in it, not by the lookahead's raw figure.
-    const alt = candidateFor(a, plan.other)
-    if (alt.ev > cand.ev) cand = alt
+    for (const other of plan.others ?? []) {
+      const alt = candidateFor(a, other)
+      if (alt.ev > cand.ev) cand = alt
+    }
   }
   setup.gone = null
   return cand
@@ -1086,9 +1104,13 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
 function stayAs(setup: EvalSetup, counts: number[], aka: number, allowRiichiLater: boolean, riichiNext: boolean): Candidate {
   const plan = evalPlans(setup, counts, aka, { riichiNow: riichiNext, allowRiichiLater, narrow: false })
   const first = stayFor(setup, counts, plan, riichiNext)
-  if (!TUNING.planByValue || !plan.other) return first
-  const alt = stayFor(setup, counts, plan.other, riichiNext)
-  return alt.ev > first.ev ? alt : first
+  if (!TUNING.planByValue) return first
+  let best = first
+  for (const other of plan.others ?? []) {
+    const alt = stayFor(setup, counts, other, riichiNext)
+    if (alt.ev > best.ev) best = alt
+  }
+  return best
 }
 
 function stayFor(setup: EvalSetup, counts: number[], plan: PlanEval, riichiNext: boolean): Candidate {

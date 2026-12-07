@@ -317,6 +317,27 @@ export const TUNING = {
    * about 15% more time a decision.
    */
   planByValue: 1,
+  /**
+   * 1: inside the lookahead a 役牌 yakuhai pair may be made into a set (ponned,
+   * or its third tile drawn) even when that does not lower shanten, if the
+   * open hand it leaves is worth more. 0: only when it lowers shanten, so with
+   * five blocks and a yakuhai pair the pon was never seen, and a pair of 東
+   * came out worth less to the dealer than a pair of 西. Measured
+   * -32 +/- 40 points a hand over 3,080 hands and a third more time a
+   * decision: off. It narrows that gap (see docs/ai-design.md) without closing it.
+   */
+  yakuhaiPon: 0,
+  /**
+   * 1: a closed hand that is closer counted as 七対子 chiitoitsu or 国士無双
+   * kokushi than as an ordinary hand is also valued as the ordinary hand, and
+   * the better kept (needs planByValue). 0: the tree follows only the lower
+   * count, so with four pairs a loose 2p looked worse to throw than one of a
+   * pair: throwing from the pair "became" the wide ordinary hand, while
+   * throwing the 2p, which keeps that same hand and chiitoitsu too, was
+   * valued as chiitoitsu alone. Measured -4 +/- 28 points a hand over 3,080
+   * hands, for about a quarter more time a decision: on, as a correction.
+   */
+  ordinaryPlan: 1,
   /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
   placement: 1,
   /**

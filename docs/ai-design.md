@@ -253,6 +253,8 @@ principle and not worse, or better by about two standard errors.
 
 | No far-hand correction on the 国士無双 kokushi part of a forecast; a discard goes back only as the kind of hand it is played for | 0 +/- 24, 97% of hands unchanged; see below for what it was fitted to | on (corrections) |
 | The plan for a closed hand (stay closed, or call) chosen by the value the discard is graded on | +41 +/- 27, win 19.4% to 19.7%, deal-in 11.0% to 10.7%, 311 to 359 ms a decision | on |
+| A yakuhai pair made into a set inside the lookahead even when that does not lower shanten (`yakuhaiPon`) | -32 +/- 40, 369 to 501 ms a decision | off |
+| A closed hand that is nearer as chiitoitsu or kokushi also valued as an ordinary hand, the better kept (`ordinaryPlan`) | -4 +/- 28, 93% of hands unchanged, 365 to 459 ms a decision | on (a correction) |
 
 The full-analysis row is a correction to the grading more than to the play. Tegawari was added only to the
 five discards that led after a first pass without it, so a sixth lost whatever tegawari was worth
@@ -302,6 +304,16 @@ top table, so some of that gap is left.
   to tenpai, so it forecast a hand two or more away to win about half as often as it does. The
   forecast is multiplied by a measured table (`FAR_HAND_WIN`, by shanten, turn and open or closed),
   which makes the number right without making the tree see why.
+- **Yakuhai are undervalued far from tenpai.** The tree follows only draws that lower shanten.
+  With five blocks and a yakuhai pair as the head, the third tile does not, so the hand that pons
+  it and calls the rest is never seen and the pair counts only as a head that spoils 平和 pinfu.
+  For the dealer in the East round, 2379m 45p 3478s with a pair of 東 comes out at +330 and with a
+  pair of 西 at +587. Following that pon in the tree (`yakuhaiPon`) brings 東 to +446 but measured
+  no better in play and a third slower, so it is off. A loose honor fares the same way: the dealer's
+  loose 東, 白 and 西 come out within 15 points of each other, inside the 30 that grade as "best".
+  Where the figures cannot separate loose honors the explanation says so and gives the usual order
+  (客風 otakaze, then 役牌 yakuhai, then 連風牌) with what a set of each would be worth; the grade
+  itself does not change.
 - **A hand is valued along one road at a time.** With 77m 99m 555s 77s and five loose tiles the
   hand is two away as 七対子 chiitoitsu and also a 対々和 toitoi hand in waiting; the lookahead
   values it closed or open and keeps the better, not as a hand that can still become either. The
@@ -311,6 +323,12 @@ top table, so some of that gap is left.
   hundreds. The plan is now picked by the graded value (`planByValue`): 2m is best and the 5s an
   inaccuracy. Letting a closed hand of pairs pon any of them inside the tree was tried as well; it
   moved this position by 40 points and tripled the time for such hands, and was left out.
+  The same blindness ran the other way with 23m 78m 2p 55p 77p 99p 334s at turn 6: two away as
+  chiitoitsu, three away as an ordinary hand that accepts far more. The closed tree follows only
+  the lower count, so throwing the loose 2p was valued as chiitoitsu alone and came out 300 points
+  behind throwing a 7p from the pair, although the 2p keeps the same ordinary hand and chiitoitsu
+  as well. The hand is now also valued as an ordinary hand (`ordinaryPlan`): 2p is best, the 7p 40
+  behind. It is still one road or the other, not both at once.
 - **Kokushi from eight kinds is still a little overrated** (see "Kokushi was overrated twice
   over"). What a kokushi attempt costs in deal-ins, throwing middle tiles all hand, is charged at
   the same rate as any other hand that is not tenpai.

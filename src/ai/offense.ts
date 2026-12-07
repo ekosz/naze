@@ -78,6 +78,12 @@ export interface OffenseCtx {
   mode: Mode
   /** Closed now, but planning to call: leaves are scored with one set opened. */
   fakeOpen: boolean
+  /**
+   * Closed, and played as an ordinary hand (four sets and a pair) whatever
+   * its count as 七対子 chiitoitsu or 国士無双 kokushi: only draws that bring
+   * the ordinary hand closer are followed.
+   */
+  ordinary?: boolean
   /** Draws I still expect to make. */
   draws: number
   /** sigma[i]: chance that no opponent wins during go-around i (0 = the next one). */
@@ -126,7 +132,7 @@ export interface OffenseCtx {
 }
 
 const sh = (ctx: OffenseCtx, counts: number[]): number =>
-  ctx.fakeOpen || ctx.melds.length > 0 ? shantenStandard(counts, ctx.melds.length) : shanten(counts, 0)
+  ctx.fakeOpen || ctx.ordinary || ctx.melds.length > 0 ? shantenStandard(counts, ctx.melds.length) : shanten(counts, 0)
 
 /**
  * Chance of still being in the hand after the go-around that leaves `t` draws:
@@ -614,6 +620,49 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
       kids.push({ q, n: 0, child })
       qTotal += q
       node.ponKinds.push(a.k)
+    }
+    if (TUNING.yakuhaiPon) {
+      // The third tile of a yakuhai pair may not bring the hand a step closer
+      // (five blocks and this pair as the head), yet taking it gives the hand
+      // its yaku and lets every other set be called. The tree follows only
+      // draws that lower shanten, so without this it never saw that hand, and
+      // a pair of 東 was worth less to the dealer than a pair of 西.
+      const before = net(ctx, node, left)
+      for (let k = 27; k < 34; k++) {
+        if (counts[k] !== 2 || !ctx.yakuhai[k] || accepts.some((a) => a.k === k)) continue
+        const n = effLive(ctx, counts, k)
+        if (n <= 0) continue
+        counts[k]++
+        const target = shantenStandard(counts, ctx.melds.length)
+        // Keep the set: throw whatever else leaves the widest hand.
+        let out = -1
+        let widest = -1
+        for (let x = 0; x < 34; x++) {
+          if (x === k || !counts[x]) continue
+          counts[x]--
+          if (sh(ctx.pon, counts) === target) {
+            const u = quickUkeire(ctx.pon, counts, target).total
+            if (u > widest) {
+              widest = u
+              out = x
+            }
+          }
+          counts[x]++
+        }
+        let child: Node | null = null
+        if (out >= 0) {
+          counts[out]--
+          child = evalNode(ctx.pon, counts, depth + 1)
+          counts[out]++
+        }
+        counts[k]--
+        if (!child || net(ctx.pon, child, left) <= before) continue
+        // Drawn, or called from any of the three others.
+        const q = (n / ctx.unseen) * (1 + 3 * callFactor(k))
+        kids.push({ q, n: 0, child })
+        qTotal += q
+        node.ponKinds.push(k)
+      }
     }
     if (node.ponKinds.length) fill()
   }
