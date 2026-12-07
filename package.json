@@ -15,7 +15,8 @@
     "arena": "scripts/arena-parallel.sh",
     "calibrate": "tsx scripts/calibrate.ts",
     "selfplay": "tsx scripts/selfplay.ts",
-    "try": "tsx scripts/try.ts"
+    "try": "tsx scripts/try.ts",
+    "hanchan": "scripts/hanchan-parallel.sh"
   },
   "dependencies": {
     "react": "^19.3.1",

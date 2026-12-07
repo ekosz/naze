@@ -21,9 +21,10 @@ pnpm dev            # http://localhost:5183
 
 ## What is in it
 
-- **Full hands.** A random deal, a random 親 oya, three opponents who play like ordinary club
-  players. When a move is at least an inaccuracy the trainer stops before playing it, explains, and
-  lets you take it back, play its move, or play yours anyway.
+- **Single hands or a 半荘 hanchan.** A random deal, a random 親 oya, three opponents who play
+  like ordinary club players. In a hanchan the scores, the deal and the 本場 honba carry from East 1
+  to South 4 and you get a final placement. When a move is at least an inaccuracy the trainer stops
+  before playing it, explains, and lets you take it back, play its move, or play yours anyway.
 - **何切る nani kiru drills.** Jumps straight to positions with one clearly best answer, by theme:
   tile efficiency, push or fold, riichi or not, call or pass.
 - **Concepts.** 128 terms, Japanese first and romaji second, each with what it is, when it applies
@@ -56,7 +57,9 @@ EV = - deal-in now
   first.
 
 The numbers behind the models (deal-in rate by tile class, how often an open hand is tenpai, what a
-riichi costs and how often it wins) are published statistics from Tenhou 鳳凰卓 games.
+riichi costs and how often it wins) are published statistics from Tenhou 鳳凰卓 games. Played
+against the three computer players over 560 hanchan, the evaluator's own choices finish 2.32 on
+average (2.50 is break-even) and come last 17% of the time.
 [docs/ai-design.md](docs/ai-design.md) has the design, the sources, how well the models match, and
 what the evaluator still gets wrong.
 
@@ -85,14 +88,16 @@ pnpm try                      # rank and explain a set of hand-built positions
 pnpm calibrate 3000           # danger model against what really happens, next to the published table
 pnpm selfplay 2000            # table statistics of the computer players
 pnpm arena 100 16             # the evaluator in seat 0 against the bots (hands per process, processes)
-scripts/hanchan-parallel.sh 20 16   # the same over whole hanchan: average placement, 1st-4th shares
+pnpm hanchan 20 16            # the same over whole hanchan: average placement, 1st-4th shares
 ```
 
 ## Rules at this table
 
 Four players, ありあり: 喰いタン kuitan and 後付け atozuke allowed, one 赤ドラ akadora per suit,
 一発 ippatsu and 裏ドラ uradora, more than one player may ロン ron, 暗槓 / 加槓 / 大明槓. No abortive
-draws, no 流し満貫 nagashi mangan, no 包 pao. Each hand is dealt fresh at 25,000 points.
+draws, no 流し満貫 nagashi mangan, no 包 pao. Single hands are dealt fresh at 25,000 points; a
+hanchan runs East 1 to South 4 with 連荘 renchan, ends early if someone falls below zero, and has
+no West round.
 
 ## Where it could go next
 

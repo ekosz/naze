@@ -13,7 +13,7 @@ pnpm naze ...     # the trainer without a browser, JSON out (see scripts/naze.ts
 pnpm try          # rank and explain hand-built positions
 pnpm calibrate    # danger model against simulated outcomes and the published table
 pnpm arena 100 16 # evaluator in seat 0 against the bots: hands per process, processes
-scripts/hanchan-parallel.sh 20 16   # the same over whole hanchan, judged by placement
+pnpm hanchan 20 16 # the same over whole hanchan, judged by placement (the figure that counts)
 ```
 
 To try a change without the UI, use `pnpm naze play --seed N --actions ...`: a session is a pure

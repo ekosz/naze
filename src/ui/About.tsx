@@ -15,12 +15,16 @@ const SECTIONS: { title: string; text: string }[] = [
     text: 'Deal-in rates by tile class, how often an open hand is tenpai by turn, what a riichi costs and how often it wins are taken from published statistics on Tenhou 鳳凰卓 games (nisi’s 鳳凰卓の基礎パラメータ series and koba::blog’s 牌の危険度表). The strategy vocabulary follows Daina Chiba’s Riichi Book 1 and the Riichi Nomi advanced-concepts material.',
   },
   {
+    title: 'How it is checked',
+    text: 'Playing its own first choice against the three computer players for 560 whole hanchan, the evaluator finished 2.32 on average (2.50 is break-even), first 29% of the time and last 17%. The computer players are simple, so this shows the advice is sound, not that it is expert.',
+  },
+  {
     title: 'What it does not see',
     text: 'It plays each hand for points and ignores placement, so it will not tell you to play small to keep first in {{oorasu}}. It reads discards for {{suji}}, {{kabe}}, early discards and flush hands, but not finer tells such as {{tedashi}} order. The opponents are deliberately ordinary club players, not experts. Treat a close call as a close call: two moves within a hundred points are both fine.',
   },
   {
     title: 'The rules at this table',
-    text: 'Four players, ありあり: {{kuitan}} and {{atozuke}} allowed, one {{akadora}} per suit, {{ippatsu}} and {{uradora}}, more than one player may {{ron}}. No abortive draws. Each hand is dealt fresh at 25,000 points with a random {{oya}}.',
+    text: 'Four players, ありあり: {{kuitan}} and {{atozuke}} allowed, one {{akadora}} per suit, {{ippatsu}} and {{uradora}}, more than one player may {{ron}}. No abortive draws. Single hands are dealt fresh at 25,000 points with a random {{oya}}; a hanchan runs East 1 to South 4 with {{renchan}} and {{honba}}, and ends early if someone falls below zero.',
   },
 ]
 
