@@ -42,7 +42,7 @@ export function TermLink({ id, text }: { id: string; text?: string }): ReactNode
   )
 }
 
-/** Renders explanation markup: [[tiles]] and {{term}} or {{term|shown text}}. */
+/** Renders explanation markup: [[123m]] for tiles, {{genbutsu}} or {{genbutsu|shown text}} for a term. */
 export function Markup({ text }: { text: string }): ReactNode {
   const parts = text.split(/(\[\[[^\]]+\]\]|\{\{[^}]+\}\})/g)
   return (

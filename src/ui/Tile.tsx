@@ -1,6 +1,28 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { type Kind, type TileId, isAka, kindKanji, kindOf, kindRomaji, numOf, suitOf } from '../engine/tiles'
 
+/**
+ * Tile faces from Wikimedia Commons (see src/assets/tiles/ATTRIBUTION.md).
+ * Any face that is not in the folder is drawn by the code below instead.
+ */
+const IMAGES = import.meta.glob('../assets/tiles/*.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
+// 東 南 西 北 白 發 中
+const HONOR_FILE = ['E', 'S', 'W', 'N', 'T', 'H', 'R']
+
+function fileOf(kind: Kind, aka: boolean): string {
+  const suit = suitOf(kind)
+  const name = suit === 3 ? HONOR_FILE[kind - 27] : `${aka ? 'r' : ''}${numOf(kind)}${'mps'[suit]}`
+  return `../assets/tiles/${name}.svg`
+}
+
+/** A half-installed set would mix two styles on the table, so it is all or nothing. */
+const COMPLETE =
+  Array.from({ length: 34 }, (_, k) => fileOf(k, false)).every((f) => f in IMAGES) && [4, 13, 22].every((k) => fileOf(k, true) in IMAGES)
+
+function imageOf(kind: Kind, aka: boolean): string | undefined {
+  return COMPLETE ? IMAGES[fileOf(kind, aka)] : undefined
+}
+
 const INK = '#1d2433'
 const RED = '#b8281f'
 const GREEN = '#1c7a43'
@@ -240,7 +262,13 @@ export function Tile(p: TileProps): ReactNode {
   if (p.onClick && !p.disabled) cls.push('tile-click')
   if (p.back) cls.push('tile-back')
   const name = p.back ? 'hidden tile' : `${kindKanji(kind)} ${kindRomaji(kind)}${aka ? ' (red)' : ''}`
-  const svg = (
+  const image = p.back ? undefined : imageOf(kind, aka)
+  const svg = image ? (
+    <>
+      <img src={image} alt={name} draggable={false} />
+      {p.showNumber && suitOf(kind) === 0 && <span className="tile-number">{numOf(kind)}</span>}
+    </>
+  ) : (
     <svg viewBox="0 0 60 84" role="img" aria-label={name}>
       {p.back ? (
         <>

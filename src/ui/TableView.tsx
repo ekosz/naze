@@ -4,7 +4,7 @@ import type { CallAction, DiscardEntry, PlayerState, Round } from '../engine/gam
 import { type Kind, type TileId, WIND_KANJI, WIND_ROMAJI, doraOf, isAka, kindKanji, kindOf, kindRomaji } from '../engine/tiles'
 import { type Meld, limitName } from '../engine/yaku'
 import { useUi } from './context'
-import type { Game } from './game'
+import { DRILL_LABEL, type DrillTheme, type Game } from './game'
 import { TermLink } from './Markup'
 import { Tile } from './Tile'
 
@@ -154,13 +154,14 @@ function Hand({ game }: { game: Game }): ReactNode {
   const drawn = round.phase === 'turn' && round.turn === game.human ? round.drawn : null
   const tiles = [...me.hand].filter((t) => t !== drawn).sort((a, b) => a - b)
   if (drawn !== null) tiles.push(drawn)
-  const asking = !!review?.needsAnswer
+  // After a warning, or once a drill is answered, the hand shows the two tiles and takes no input.
+  const asking = !!review?.needsAnswer || game.drillAnswered
   const best = pending?.analysis?.best
   const marks = new Map<TileId, 'best' | 'bad' | 'hint'>()
-  if (asking && review.decision.kind === 'discard' && review.decision.chosenCandidate) {
+  if (asking && review && review.decision.kind === 'discard' && review.decision.chosenCandidate) {
     const c = review.decision.chosenCandidate
     const chosen = tiles.find((t) => kindOf(t) === c.kind && isAka(t) === c.aka)
-    if (chosen !== undefined) marks.set(chosen, 'bad')
+    if (chosen !== undefined && review.decision.grade !== 'best') marks.set(chosen, 'bad')
     if (best && !pending?.opts.canTsumo) {
       const b = tiles.find((t) => kindOf(t) === best.kind && isAka(t) === best.aka)
       if (b !== undefined) marks.set(b, 'best')
@@ -204,7 +205,27 @@ function Actions({ game }: { game: Game }): ReactNode {
   const round = game.round
   const turn = game.pendingTurn
   const call = game.pendingCall
-  const asking = !!game.review?.needsAnswer
+  const asking = !!game.review?.needsAnswer || game.drillAnswered
+  if (game.searching) {
+    return (
+      <div className="actions">
+        <span className="actions-note">Finding a position…</span>
+      </div>
+    )
+  }
+  if (game.drillAnswered) {
+    return (
+      <div className="actions">
+        <button type="button" className="btn btn-primary" onClick={() => game.startDrill()}>
+          Next position
+        </button>
+        <button type="button" className="btn" onClick={() => game.playOut()}>
+          Play this hand out
+        </button>
+        <span className="actions-note">Read the explanation, then take another.</span>
+      </div>
+    )
+  }
   if (round.phase === 'end') return <div className="actions" />
   if (turn) {
     const o = turn.opts
@@ -418,10 +439,34 @@ function Result({ game }: { game: Game }): ReactNode {
   )
 }
 
+function ModeBar({ game }: { game: Game }): ReactNode {
+  return (
+    <div className="modebar">
+      <button type="button" className={game.mode === 'hand' ? 'mode mode-on' : 'mode'} onClick={() => game.nextHand()}>
+        Full hands
+      </button>
+      <span className="modebar-label">
+        <span lang="ja">何切る</span> <i>nani kiru</i> drills:
+      </span>
+      {(Object.keys(DRILL_LABEL) as DrillTheme[]).map((theme) => (
+        <button
+          type="button"
+          key={theme}
+          className={game.mode === 'drill' && game.drillTheme === theme ? 'mode mode-on' : 'mode'}
+          onClick={() => game.startDrill(theme)}
+        >
+          {DRILL_LABEL[theme]}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function TableView({ game }: { game: Game }): ReactNode {
   const round = game.round
   return (
     <div className="table-wrap">
+      <ModeBar game={game} />
       <div className="table">
         <Seat game={game} seat={(game.human + 2) % 4} />
         <Seat game={game} seat={(game.human + 3) % 4} />

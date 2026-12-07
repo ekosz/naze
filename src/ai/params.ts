@@ -221,11 +221,22 @@ export const GRADES = [
 export type GradeId = (typeof GRADES)[number]['id']
 
 /**
+ * What a call has to be worth, beyond the points the lookahead gives it,
+ * before it beats passing. A call gives away information and leaves three
+ * fewer tiles to fold with for the rest of the hand, neither of which the
+ * lookahead counts. Measured against the bots (scripts/arena.ts, 2,800 hands
+ * per setting): with no margin the evaluator called in 53% of hands, with this
+ * one about as often as strong players do (roughly a third), for the same
+ * points per hand.
+ */
+export const CALL_MARGIN = 120
+
+/**
  * Knobs for experiments in scripts/arena.ts. Left at these values in the app.
  */
 export const TUNING = {
   /** Extra expected points a call must be worth before it is chosen over passing. */
-  callMargin: 0,
+  callMargin: CALL_MARGIN,
   /** Multiplier on every deal-in cost: above 1 plays more cautiously. */
   riskWeight: 1,
 }

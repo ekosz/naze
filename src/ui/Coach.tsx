@@ -125,7 +125,7 @@ function ReviewCard({ game }: { game: Game }): ReactNode {
             </>
           )}
         </span>
-        {!review.needsAnswer && (
+        {!review.needsAnswer && !game.drillAnswered && (
           <button type="button" className="icon-btn" onClick={() => game.dismissReview()} aria-label="Close">
             ×
           </button>

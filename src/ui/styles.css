@@ -233,6 +233,29 @@ p {
   filter: drop-shadow(0 calc(var(--w) * 0.05) 0 rgba(0, 0, 0, 0.35));
 }
 
+.tile img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: calc(var(--w) * 0.12);
+  filter: drop-shadow(0 calc(var(--w) * 0.05) 0 rgba(0, 0, 0, 0.35));
+}
+
+.tile-number {
+  position: absolute;
+  left: calc(var(--w) * 0.08);
+  top: calc(var(--w) * 0.05);
+  font-size: calc(var(--w) * 0.24);
+  line-height: 1;
+  font-weight: 700;
+  color: #4a5367;
+  pointer-events: none;
+}
+
+.tile-dim img {
+  filter: brightness(0.72) drop-shadow(0 calc(var(--w) * 0.05) 0 rgba(0, 0, 0, 0.35));
+}
+
 .tile-kanji {
   font-family: 'Hiragino Mincho ProN', 'Noto Serif JP', 'Yu Mincho', 'Songti SC', serif;
 }
@@ -540,6 +563,40 @@ p {
   gap: 10px;
   color: #cfe0d6;
   font-variant-numeric: tabular-nums;
+}
+
+.modebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.modebar-label {
+  color: var(--muted);
+  margin-left: 8px;
+}
+
+.mode {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 11px;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.mode:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.mode-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
 }
 
 /* ---------- my hand and actions ---------- */

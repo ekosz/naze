@@ -22,6 +22,17 @@ export interface Settings {
   numbers: boolean
 }
 
+/** What kind of decision a drill looks for. */
+export type DrillTheme = 'any' | 'efficiency' | 'pushfold' | 'riichi' | 'call'
+
+export const DRILL_LABEL: Record<DrillTheme, string> = {
+  any: 'Any decision',
+  efficiency: 'Tile efficiency',
+  pushfold: 'Push or fold',
+  riichi: 'Riichi or not',
+  call: 'Call or pass',
+}
+
 const DEFAULT_SETTINGS: Settings = { speed: 'normal', pauseOn: 'inaccuracy', peek: false, numbers: true }
 const SPEED_MS = { slow: 900, normal: 480, fast: 160 }
 
@@ -113,6 +124,13 @@ export class Game {
   review: Review | null = null
   decisions: Decision[] = []
   callout: Callout | null = null
+  /** 'hand': play hands through. 'drill': jump to one decision with a clear answer. */
+  mode: 'hand' | 'drill' = 'hand'
+  drillTheme: DrillTheme = 'any'
+  /** Looking for a drill position. */
+  searching = false
+  /** The drill has been answered; the position stays up with its explanation. */
+  drillAnswered = false
   settings: Settings = load('naze.settings.v1', DEFAULT_SETTINGS)
   stats: Stats = load('naze.stats.v1', EMPTY_STATS)
   version = 0
@@ -184,7 +202,107 @@ export class Game {
   }
 
   nextHand(): void {
+    this.mode = 'hand'
     this.start(Math.floor(Math.random() * 2 ** 31))
+  }
+
+  // ------------------------------------------------------------- drills
+
+  /**
+   * Deal hands and play them forward (the evaluator plays my seat) until a
+   * decision of the wanted kind comes up where one answer is clearly best,
+   * then hand that decision to the player.
+   */
+  startDrill(theme: DrillTheme = this.drillTheme): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.mode = 'drill'
+    this.drillTheme = theme
+    this.searching = true
+    this.drillAnswered = false
+    this.review = null
+    this.pendingTurn = null
+    this.pendingCall = null
+    this.notify()
+    this.timer = setTimeout(() => this.searchDrill(true), 20)
+  }
+
+  private deal(seed: number): void {
+    this.seed = seed >>> 0
+    const round = new Round({ seed: this.seed })
+    this.table = { round, human: this.human, styles: defaultStyles(this.human), rng: new Rng(this.seed ^ 0x9e3779b9) }
+    this.decisions = []
+    this.callout = null
+    this.apply = null
+    this.attempted = false
+    this.counted = true // a drill does not count as a hand played
+  }
+
+  private searchDrill(fresh: boolean): void {
+    if (fresh) this.deal(Math.floor(Math.random() * 2 ** 31))
+    const until = performance.now() + 120
+    const theme = this.drillTheme
+    // Skip the first few go-arounds some of the time so drills are not all openings.
+    while (performance.now() < until) {
+      const round = this.round
+      if (round.phase === 'end') {
+        this.deal(Math.floor(Math.random() * 2 ** 31))
+        continue
+      }
+      if (round.phase === 'turn' && round.turn === this.human) {
+        const opts = round.turnOptions()
+        if (opts.canTsumo) {
+          round.playTurn({ type: 'tsumo' })
+          continue
+        }
+        if (round.players[this.human].riichi) {
+          round.playTurn({ type: 'discard', tile: opts.discards[0] })
+          continue
+        }
+        const a = analyzeTurn(round.observe(this.human), opts)
+        if (isDrill(theme, a, opts)) {
+          this.searching = false
+          this.handNumber++
+          this.pendingTurn = { opts, analysis: a, hint: 0, riichiMode: false }
+          this.attempted = false
+          this.notify()
+          return
+        }
+        round.playTurn({ type: 'discard', tile: a.best.tile, riichi: a.best.riichi })
+        continue
+      }
+      if (round.phase === 'call' || round.phase === 'chankan') {
+        const mine = round.callOptions().find((o) => o.seat === this.human)
+        if (mine) {
+          const a = analyzeCall(round.observe(this.human), mine)
+          if ((theme === 'call' || theme === 'any') && !mine.ron && a.choices.length > 1 && a.choices[1].loss >= 150) {
+            this.searching = false
+            this.handNumber++
+            this.pendingCall = { call: mine, analysis: a }
+            this.attempted = false
+            this.notify()
+            return
+          }
+          const b = a.best
+          stepTable(
+            this.table,
+            b.action === 'pon' || b.action === 'chii' ? { type: b.action, tiles: [b.tiles[0], b.tiles[1]] } : b.action === 'ron' ? { type: 'ron' } : b.action === 'minkan' ? { type: 'minkan' } : { type: 'pass' },
+          )
+          continue
+        }
+      }
+      stepTable(this.table)
+    }
+    this.timer = setTimeout(() => this.searchDrill(false), 0)
+  }
+
+  /** Leave the drill and play the rest of this hand. */
+  playOut(): void {
+    this.mode = 'hand'
+    this.drillAnswered = false
+    this.review = null
+    this.counted = false
+    this.attempted = true // this position has already been graded
+    this.notify()
   }
 
   replayHand(): void {
@@ -337,7 +455,7 @@ export class Game {
 
   discard(tile: TileId): void {
     const p = this.pendingTurn
-    if (!p || this.review?.needsAnswer) return
+    if (!p || this.review?.needsAnswer || this.drillAnswered) return
     const riichi = p.riichiMode
     if (riichi && !p.opts.riichiDiscards.includes(tile)) return
     if (!p.opts.discards.includes(tile)) return
@@ -374,6 +492,13 @@ export class Game {
     })
     const action: TurnAction = { type: 'discard', tile, riichi }
     this.apply = () => this.playTurn(action)
+    if (this.mode === 'drill') {
+      // A drill ends at the answer: the position stays on the table with its explanation.
+      this.drillAnswered = true
+      this.review = { decision, needsAnswer: false }
+      this.notify()
+      return
+    }
     if (this.shouldPause(explanation.grade)) {
       this.review = { decision, needsAnswer: true }
       this.notify()
@@ -419,7 +544,7 @@ export class Game {
 
   answerCall(action: CallAction): void {
     const p = this.pendingCall
-    if (!p || this.review?.needsAnswer) return
+    if (!p || this.review?.needsAnswer || this.drillAnswered) return
     const analysis = this.ensureCallAnalysis()!
     const same = (a: TileId[], b: TileId[]): boolean => a.length === b.length && a.every((t) => b.includes(t))
     const choice = analysis.choices.find((c) => {
@@ -449,6 +574,12 @@ export class Game {
       chosenChoice: choice,
     })
     this.apply = () => this.playCall(action)
+    if (this.mode === 'drill') {
+      this.drillAnswered = true
+      this.review = { decision, needsAnswer: false }
+      this.notify()
+      return
+    }
     if (this.shouldPause(explanation.grade)) {
       this.review = { decision, needsAnswer: true }
       this.notify()
@@ -512,7 +643,7 @@ export class Game {
   }
 
   dismissReview(): void {
-    if (this.review?.needsAnswer) return
+    if (this.review?.needsAnswer || this.drillAnswered) return
     this.review = null
     this.notify()
   }
@@ -521,5 +652,30 @@ export class Game {
     if (this.review?.needsAnswer) return
     this.review = { decision: d, needsAnswer: false }
     this.notify()
+  }
+}
+
+/** Is this turn a good drill for the theme: the right kind of decision, with one answer clearly best? */
+function isDrill(theme: DrillTheme, a: TurnAnalysis, opts: TurnOptions): boolean {
+  const best = a.best
+  // The best alternative that throws a different tile, and the best that differs at all.
+  const rival = a.candidates.find((c) => c.kind !== best.kind)
+  const gap = rival ? rival.loss : 0
+  const threatened = a.threats.some((t) => t.kind === 'riichi' || t.tenpai >= 0.5)
+  const canRiichi = opts.riichiDiscards.length > 0
+  switch (theme) {
+    case 'efficiency':
+      return !threatened && !canRiichi && a.shanten >= 1 && a.view.turn >= 2 && gap >= 150 && best.plan === 'push'
+    case 'pushfold':
+      return threatened && gap >= 150
+    case 'riichi': {
+      if (!canRiichi) return false
+      const other = a.candidates.find((c) => c !== best && c.kind === best.kind)
+      return (other ? other.loss : gap) >= 150
+    }
+    case 'call':
+      return false
+    default:
+      return a.view.turn >= 2 && gap >= 200
   }
 }

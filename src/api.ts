@@ -22,6 +22,9 @@
  *   "pon"  "pon:05p"    (which two tiles to use; the first legal pair if omitted)
  *   "chii:46m"
  *   "best"          whatever the evaluator ranks first
+ *
+ * The view's `history` lists the answers with "best" resolved; pass that back
+ * as `actions` to replay without re-analysing every earlier decision.
  */
 
 import { type Table, defaultStyles, stepTable } from './ai/driver'
@@ -30,7 +33,7 @@ import { type Explanation, explainCall, explainTurn } from './ai/explain'
 import { type ScenarioSpec, scenario } from './ai/scenario'
 import { relativeSeat } from './ai/view'
 import { ALL_TERMS, getTerm } from './content'
-import { type CallAction, Round, type TurnAction, type TurnOptions } from './engine/game'
+import { type CallAction, type CallOptions, Round, type TurnAction, type TurnOptions } from './engine/game'
 import { Rng } from './engine/rng'
 import { shanten } from './engine/shanten'
 import { type TileId, WIND_KANJI, countsOfTiles, isAka, kindOf, kindStr, kindsStr, tileStr, tilesStr } from './engine/tiles'
@@ -40,6 +43,12 @@ export interface SessionSpec {
   seed: number
   /** My answers so far, in order. */
   actions?: string[]
+  /**
+   * Which of those answers to grade and explain: 'last' (default: only the
+   * newest, which keeps a long replay fast) or 'all'. An answer of "best"
+   * is always analysed, because the analysis is what picks the move.
+   */
+  grade?: 'last' | 'all'
 }
 
 export interface SeatView {
@@ -109,7 +118,9 @@ export interface SessionView {
     | null
   /** The evaluator's ranking of those answers. */
   analysis: { best: string; candidates: CandidateView[]; threats: { seat: number; position: string; kind: string; tenpai: number; value: number; notes: string[] }[] } | null
-  /** One entry per answer already given: how it graded and why. */
+  /** My answers so far with "best" resolved to the move it stood for: feed these back to replay quickly. */
+  history: string[]
+  /** How the graded answers did and why (see SessionSpec.grade). */
   decisions: DecisionView[]
   result: {
     type: 'tsumo' | 'ron' | 'ryuukyoku'
@@ -180,9 +191,10 @@ function findTile(hand: TileId[], notation: string): TileId | undefined {
   return hand.find((t) => kindOf(t) === kind && isAka(t) === aka) ?? (aka ? undefined : hand.find((t) => kindOf(t) === kind))
 }
 
-function turnAction(text: string, opts: TurnOptions, hand: TileId[], a: TurnAnalysis): { action: TurnAction; cand: Candidate | null } {
+function turnAction(text: string, opts: TurnOptions, hand: TileId[], a: TurnAnalysis | null): { action: TurnAction; cand: Candidate | null } {
   if (text === 'best') {
     if (opts.canTsumo) return { action: { type: 'tsumo' }, cand: null }
+    if (!a) throw new Error('"best" needs an analysis')
     return { action: { type: 'discard', tile: a.best.tile, riichi: a.best.riichi }, cand: a.best }
   }
   if (text === 'tsumo') return { action: { type: 'tsumo' }, cand: null }
@@ -201,31 +213,61 @@ function turnAction(text: string, opts: TurnOptions, hand: TileId[], a: TurnAnal
   const pool = riichi ? opts.riichiDiscards : opts.discards
   const tile = findTile(pool, notation)
   if (tile === undefined) throw new Error(`cannot discard ${text}; legal: ${tilesStr(opts.discards)}${opts.riichiDiscards.length ? `, riichi with ${tilesStr(opts.riichiDiscards)}` : ''}`)
-  const cand = a.candidates.find((c) => c.kind === kindOf(tile) && c.aka === isAka(tile) && c.riichi === riichi) ?? null
+  const cand = a?.candidates.find((c) => c.kind === kindOf(tile) && c.aka === isAka(tile) && c.riichi === riichi) ?? null
   return { action: { type: 'discard', tile, riichi }, cand }
 }
 
-function callAction(text: string, a: CallAnalysis): { action: CallAction; choice: CallChoice } {
-  const pick = (c: CallChoice): { action: CallAction; choice: CallChoice } => ({
-    choice: c,
-    action:
+/** Translate an answer to an offered tile. With an analysis it also returns the graded choice. */
+function callAction(text: string, call: CallOptions, a: CallAnalysis | null): { action: CallAction; choice: CallChoice | null } {
+  const legal = (): string =>
+    ['pass', ...(call.ron ? ['ron'] : []), ...call.pon.map((p) => `pon:${tilesStr(p)}`), ...call.chii.map((p) => `chii:${tilesStr(p)}`), ...(call.minkan ? ['kan'] : [])].join(', ')
+  let action: CallAction
+  if (text === 'best') {
+    if (!a) throw new Error('"best" needs an analysis')
+    const c = a.best
+    action =
       c.action === 'pon' || c.action === 'chii'
         ? { type: c.action, tiles: [c.tiles[0], c.tiles[1]] }
         : c.action === 'minkan'
           ? { type: 'minkan' }
           : c.action === 'ron'
             ? { type: 'ron' }
-            : { type: 'pass' },
-  })
-  if (text === 'best') return pick(a.best)
-  const [verb, arg] = text.split(':')
-  const want = verb === 'kan' ? 'minkan' : verb
-  const matches = a.choices.filter((c) => c.action === want)
-  if (matches.length === 0) throw new Error(`cannot answer "${text}"; legal: ${a.choices.map(choiceAction).join(', ')}`)
-  if (!arg) return pick(matches[0])
-  const found = matches.find((c) => tilesStr(c.tiles) === arg)
-  if (!found) throw new Error(`cannot answer "${text}"; legal: ${a.choices.map(choiceAction).join(', ')}`)
-  return pick(found)
+            : { type: 'pass' }
+  } else {
+    const [verb, arg] = text.split(':')
+    if (verb === 'pass') action = { type: 'pass' }
+    else if (verb === 'ron' && call.ron) action = { type: 'ron' }
+    else if (verb === 'kan' && call.minkan) action = { type: 'minkan' }
+    else if (verb === 'pon' || verb === 'chii') {
+      const pairs = verb === 'pon' ? call.pon : call.chii
+      const pair = arg ? pairs.find((p) => tilesStr(p) === arg) : pairs[0]
+      if (!pair) throw new Error(`cannot answer "${text}"; legal: ${legal()}`)
+      action = { type: verb, tiles: pair }
+    } else throw new Error(`cannot answer "${text}"; legal: ${legal()}`)
+  }
+  const same = (x: TileId[], y: TileId[]): boolean => x.length === y.length && x.every((t) => y.includes(t))
+  const want = action.type
+  const choice =
+    a?.choices.find((c) => c.action === want && (action.type === 'pon' || action.type === 'chii' ? same(c.tiles, action.tiles) : true)) ?? null
+  return { action, choice }
+}
+
+function actionText(action: TurnAction | CallAction): string {
+  switch (action.type) {
+    case 'discard':
+      return `${tileStr(action.tile)}${action.riichi ? '!' : ''}`
+    case 'ankan':
+      return `kan:${kindStr(action.kind)}`
+    case 'kakan':
+      return `kan:${tileStr(action.tile)}`
+    case 'minkan':
+      return 'kan'
+    case 'pon':
+    case 'chii':
+      return `${action.type}:${tilesStr(action.tiles)}`
+    default:
+      return action.type
+  }
 }
 
 function seatViews(round: Round, me: number): SeatView[] {
@@ -250,6 +292,8 @@ export function playSession(spec: SessionSpec): SessionView {
   const round = new Round({ seed: spec.seed >>> 0 })
   const table: Table = { round, human: me, styles: defaultStyles(me), rng: new Rng((spec.seed >>> 0) ^ 0x9e3779b9) }
   const queue = [...(spec.actions ?? [])]
+  const gradeAll = spec.grade === 'all'
+  const history: string[] = []
   const decisions: DecisionView[] = []
   let pending: SessionView['pending'] = null
   let analysis: SessionView['analysis'] = null
@@ -269,9 +313,12 @@ export function playSession(spec: SessionSpec): SessionView {
         round.playTurn({ type: 'discard', tile: opts.discards[0] })
         continue
       }
-      const a = analyzeTurn(round.observe(me), opts)
       const text = queue.shift()
+      // Only analyse where the analysis is used: the open decision, a "best", or an answer being graded.
+      const graded = text === undefined || text === 'best' || gradeAll || queue.length === 0
+      const a = graded ? analyzeTurn(round.observe(me), opts) : null
       if (text === undefined) {
+        if (!a) throw new Error('unreachable')
         pending = {
           kind: 'turn',
           discards: [...new Set(opts.discards.map(tileStr))],
@@ -283,13 +330,15 @@ export function playSession(spec: SessionSpec): SessionView {
         break
       }
       const { action, cand } = turnAction(text, opts, hand, a)
-      if (cand) {
+      history.push(actionText(action))
+      if (a && cand) {
         const e: Explanation = opts.canTsumo
           ? { grade: 'blunder', loss: 8000, headline: 'Your hand is complete: declare {{tsumo}}.', points: [] }
           : explainTurn(a, cand)
         decisions.push(decisionView(candidateAction(cand), opts.canTsumo ? 'tsumo' : candidateAction(a.best), e))
-      } else {
-        decisions.push({ action: text === 'best' ? action.type : text, best: opts.canTsumo ? 'tsumo' : candidateAction(a.best), grade: action.type === 'tsumo' ? 'best' : 'ungraded', loss: 0, headline: '', points: [] })
+      } else if (a) {
+        // Tsumo and kan are not graded.
+        decisions.push({ action: actionText(action), best: opts.canTsumo ? 'tsumo' : candidateAction(a.best), grade: action.type === 'tsumo' ? 'best' : 'ungraded', loss: 0, headline: '', points: [] })
       }
       round.playTurn(action)
       continue
@@ -297,16 +346,19 @@ export function playSession(spec: SessionSpec): SessionView {
     if (round.phase === 'call' || round.phase === 'chankan') {
       const mine = round.callOptions().find((o) => o.seat === me)
       if (mine) {
-        const a = analyzeCall(round.observe(me), mine)
         const text = queue.shift()
+        const graded = text === undefined || text === 'best' || gradeAll || queue.length === 0
+        const a = graded ? analyzeCall(round.observe(me), mine) : null
         if (text === undefined) {
+          if (!a) throw new Error('unreachable')
           const rel = relativeSeat(me, mine.from)
           pending = { kind: 'call', tile: tileStr(mine.tile), from: `${rel.jp} ${rel.romaji}`, answers: a.choices.map(choiceAction) }
           analysis = { best: choiceAction(a.best), candidates: a.choices.map(choiceView), threats: threatsOf(a) }
           break
         }
-        const { action, choice } = callAction(text, a)
-        decisions.push(decisionView(choiceAction(choice), choiceAction(a.best), explainCall(a, choice)))
+        const { action, choice } = callAction(text, mine, a)
+        history.push(actionText(action))
+        if (a && choice) decisions.push(decisionView(choiceAction(choice), choiceAction(a.best), explainCall(a, choice)))
         stepTable(table, action)
         continue
       }
@@ -350,6 +402,7 @@ export function playSession(spec: SessionSpec): SessionView {
     seats: seatViews(round, me),
     pending,
     analysis,
+    history,
     decisions,
     result: r
       ? {

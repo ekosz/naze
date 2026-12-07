@@ -144,7 +144,7 @@ function opponentCurve(view: View, threats: Threat[], draws: number, iRiichi: bo
   const blind = threats.map((t) => {
     let hit = 0
     for (let k = 0; k < 34; k++) hit += (view.live[k] / view.unseen) * t.hit[k] * (1 + 0.45 * view.doraValue[k])
-    return hit * t.value
+    return hit * t.value * TUNING.riskWeight
   })
   const pushCost: number[] = []
   const baseCost = threats.reduce((sum, t, n) => sum + (t.kind === 'quiet' ? 0 : t.tenpai * blind[n]), 0)
@@ -339,7 +339,7 @@ function riskOf(view: View, threats: Threat[], k: Kind, aka: boolean): { lines: 
   let safe = 1
   let cost = 0
   // Dealing in with a dora hands them the han as well.
-  const doraFactor = 1 + 0.45 * (view.doraValue[k] + (aka ? 1 : 0))
+  const doraFactor = (1 + 0.45 * (view.doraValue[k] + (aka ? 1 : 0))) * TUNING.riskWeight
   for (const t of threats) {
     const prob = t.risk[k]
     const c = t.value * doraFactor
@@ -355,7 +355,7 @@ function riskOf(view: View, threats: Threat[], k: Kind, aka: boolean): { lines: 
 function riskCost(view: View, threats: Threat[], k: Kind): number {
   let cost = 0
   for (const t of threats) cost += t.risk[k] * t.value * (1 + 0.45 * view.doraValue[k])
-  return cost
+  return cost * TUNING.riskWeight
 }
 
 /**
@@ -420,16 +420,18 @@ function reserveOf(threats: Threat[], counts: number[], melds: number, s: number
 }
 
 /**
- * What folding costs: safe tiles run out. `costs` are my tiles' deal-in costs,
- * safest first. Each further tile is needed half as often as the one before:
- * the hand may end first, and the draw itself or a tile that has just passed
- * is often safe. That gives about 2, 1 and 0.5 forced unsafe discards with 0,
- * 1 and 2 genbutsu in hand, the figures nisi measured.
+ * What folding costs after this discard: safe tiles run out. `costs` are my
+ * remaining tiles' deal-in costs, safest first. The next one is needed about
+ * seven times in ten and each one after that half as often: the hand may end
+ * first, and the draw itself or a tile that has just passed is often safe.
+ * Counting the discard being made now, that gives about 2, 1 and 0.5 forced
+ * unsafe discards with 0, 1 and 2 genbutsu in hand, the figures nisi measured.
+ * It is also why the safest tile goes first: a danger put off is often avoided.
  */
 function foldCost(costs: number[], draws: number): number {
   const needed = Math.min(costs.length, 4, draws)
   let value = 0
-  let weight = 1
+  let weight = 0.7
   for (let i = 0; i < needed; i++) {
     value -= costs[i] * weight
     weight *= 0.5

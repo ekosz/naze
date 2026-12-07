@@ -9,7 +9,8 @@
  *   pnpm naze term genbutsu                        one glossary entry
  *   pnpm naze terms                                every glossary id
  *
- * Add --brief to `play` to leave out the candidate table.
+ * Add --brief to `play` to shorten the candidate table, --grade-all to grade every answer
+ * (not just the newest).
  */
 import { analyzePosition, glossary, playSession } from '../src/api'
 import type { ScenarioSpec } from '../src/ai/scenario'
@@ -27,12 +28,15 @@ try {
   if (command === 'play') {
     const seed = Number(opt('seed') ?? Math.floor(Math.random() * 2 ** 31))
     const actions = (opt('actions') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-    let view = playSession({ seed, actions })
+    const grade = has('grade-all') ? 'all' : 'last'
+    let view = playSession({ seed, actions, grade })
     if (has('auto')) {
+      const graded = [...view.decisions]
       while (view.pending) {
-        actions.push('best')
-        view = playSession({ seed, actions })
+        view = playSession({ seed, actions: [...view.history, 'best'] })
+        graded.push(...view.decisions)
       }
+      view.decisions = graded
     }
     if (has('brief') && view.analysis) view.analysis.candidates = view.analysis.candidates.slice(0, 3)
     out(view)
