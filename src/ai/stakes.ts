@@ -65,7 +65,7 @@ export function makeStakes(obs: Observation): Stakes {
     (seat === dealer ? total / 3 : me === dealer ? total / 2 : total / 4) + 100 * honba
 
   const match = obs.match
-  const weight = match ? PLACEMENT_WEIGHT[Math.min(7, match.kyoku)] * TUNING.placement : 0
+  const weight = match && match.kyoku >= TUNING.placementFrom ? Math.min(1, PLACEMENT_WEIGHT[Math.min(7, match.kyoku)] * TUNING.placement) : 0
   if (!match || weight <= 0) {
     return { ...PLAIN, tsumoBy: tsumoShare, place, gapUp, gapDown }
   }

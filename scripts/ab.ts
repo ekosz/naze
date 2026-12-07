@@ -10,10 +10,16 @@
  * placement (lower is better). With --hands each pair is a single hand and
  * the measure is seat 0's points. A is the evaluator as it stands unless --a
  * changes it.
+ *
+ * --late=K (with --reps=R) is for changes that only matter late in a match:
+ * each hanchan is played once, as it stands, up to kyoku K (6 = South 3), and
+ * from that point finished R times with fresh walls by A and by B. All the
+ * compute after the shared opening goes on the part of the match under test.
  */
 import { TUNING } from '../src/ai/params'
 import { Round } from '../src/engine/game'
-import { arg, has, playMatch, playRound, policyFromArgs, setKnobs } from './play'
+import { newMatch, placements } from '../src/engine/match'
+import { type HandStats, arg, has, playFrom, playMatch, playRound, policyFromArgs, setKnobs } from './play'
 
 const N = Number(process.argv[2] ?? 20)
 const FROM = Number(arg('from') ?? 0)
@@ -70,11 +76,58 @@ function run(knobs: string | undefined, g: number, into: Side): number {
   return m.place[0]
 }
 
-for (let g = FROM; g < FROM + N; g++) {
-  const a = run(arg('a'), g, A)
-  const b = run(arg('b'), g, B)
-  d += b - a
-  d2 += (b - a) ** 2
-  if (a === b) same++
+const LATE = arg('late') === undefined ? -1 : Number(arg('late'))
+const REPS = Number(arg('reps') ?? 4)
+let n = 0
+
+function tally(into: Side, place: number, score: number, hands: HandStats[]): void {
+  into.place[place - 1]++
+  into.score += score
+  into.sum += place
+  for (const h of hands) {
+    into.hands++
+    into.win += h.win[0] ? 1 : 0
+    into.dealIn += h.dealIn[0] ? 1 : 0
+    into.riichi += h.riichi[0] ? 1 : 0
+    into.called += h.called[0] ? 1 : 0
+    into.ms += h.ms
+    into.decisions += h.decisions
+  }
 }
-console.log(JSON.stringify({ n: N, hands: HANDS, a: A, b: B, d, d2, same }))
+
+for (let g = FROM; g < FROM + N; g++) {
+  if (LATE < 0) {
+    const a = run(arg('a'), g, A)
+    const b = run(arg('b'), g, B)
+    d += b - a
+    d2 += (b - a) ** 2
+    if (a === b) same++
+    n++
+    continue
+  }
+  // A shared opening, then the ending played several times over by each side.
+  setKnobs(base, arg('a'))
+  const opening = playFrom(g, policy, newMatch(g % 4), 0, LATE)
+  if (opening.match.finished) continue
+  // One sample per hanchan: the mean difference over its replays.
+  let sum = 0
+  let identical = true
+  for (let r = 0; r < REPS; r++) {
+    setKnobs(base, arg('a'))
+    const a = playFrom(g, policy, opening.match, 1 + r)
+    setKnobs(base, arg('b'))
+    const b = playFrom(g, policy, opening.match, 1 + r)
+    const pa = placements(a.match)[0]
+    const pb = placements(b.match)[0]
+    tally(A, pa, a.match.scores[0], a.hands)
+    tally(B, pb, b.match.scores[0], b.hands)
+    sum += pb - pa
+    if (pa !== pb || a.match.scores[0] !== b.match.scores[0]) identical = false
+  }
+  const mean = sum / REPS
+  d += mean
+  d2 += mean ** 2
+  if (identical) same++
+  n++
+}
+console.log(JSON.stringify({ n, hands: HANDS, reps: LATE < 0 ? 1 : REPS, a: A, b: B, d, d2, same }))

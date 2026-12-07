@@ -7,7 +7,7 @@ import { defaultStyles } from '../src/ai/driver'
 import { analyzeCall, analyzeTurn, bestCallAction, bestTurnAction } from '../src/ai/evaluate'
 import { TUNING } from '../src/ai/params'
 import { type CallAction, Round } from '../src/engine/game'
-import { applyRound, newMatch, placements, roundOptions } from '../src/engine/match'
+import { type MatchState, applyRound, newMatch, placements, roundOptions } from '../src/engine/match'
 import { keyed } from '../src/engine/rng'
 
 export interface Policy {
@@ -100,20 +100,26 @@ export interface MatchStats {
 }
 
 /**
- * One hanchan. Seat 0 starts as East, South, West, North in turn over
- * successive `g`. Each hand's wall depends only on the match, the kyoku and
+ * Play a hanchan on from `start` until it ends or reaches kyoku `until`.
+ * Each hand's wall depends only on the match number, `salt`, the kyoku and
  * the honba count, so two versions of the evaluator meet the same deal
  * whenever they reach the same point of the match.
  */
-export function playMatch(g: number, policy: Policy): MatchStats {
-  let match = newMatch(g % 4)
+export function playFrom(g: number, policy: Policy, start: MatchState, salt: number, until = 99): { match: MatchState; hands: HandStats[] } {
+  let match = start
   const hands: HandStats[] = []
-  while (!match.finished) {
-    const seed = Math.floor(keyed(0x6d61746368, g, match.kyoku, match.honba) * 2 ** 31)
+  while (!match.finished && match.kyoku < until) {
+    const seed = Math.floor(keyed(0x6d61746368, g, salt, match.kyoku, match.honba) * 2 ** 31)
     const round = new Round(roundOptions(match, seed))
     hands.push(playRound(round, policy))
     match = applyRound(match, round)
   }
+  return { match, hands }
+}
+
+/** One whole hanchan. Seat 0 starts as East, South, West, North in turn over successive `g`. */
+export function playMatch(g: number, policy: Policy): MatchStats {
+  const { match, hands } = playFrom(g, policy, newMatch(g % 4), 0)
   return { place: placements(match), scores: match.scores, hands }
 }
 

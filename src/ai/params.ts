@@ -261,9 +261,11 @@ export const TUNING = {
   /** 1: the step-back discount applies to winnings only, not to sticks and deal-ins. */
   stepCosts: 0,
   /** 1: a closed hand that reaches tenpai may stay silent at its real value (ron included when it has a yaku). */
-  damaLeaf: 0,
+  damaLeaf: 1,
   /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
   placement: 0,
+  /** First kyoku (0-7) in which placement is weighed at all. */
+  placementFrom: 4,
   /** Score gap, per square root of hands left, at which being ahead is about 73% to stay ahead. */
   placementTau: 4500,
   /**

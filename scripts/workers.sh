@@ -16,11 +16,13 @@ run_workers() {
   local script=$1 per=$2 procs=$3 dir=$4
   shift 4
 
-  # One batch at a time. ([s] keeps the pattern from matching this shell.)
-  if pgrep -f '[s]cripts/(arena|hanchan|ab)\.ts' > /dev/null; then
-    echo "another arena or hanchan batch is still running:" >&2
-    pgrep -af '[s]cripts/(arena|hanchan|ab)\.ts' | head -3 >&2
-    echo "wait for it, or stop it with: pkill -f '[s]cripts/(arena|hanchan|ab)\\.ts'" >&2
+  # One batch at a time. The pattern is anchored on the node binary so that it
+  # matches workers only, not a shell whose command line mentions the scripts.
+  local busy='^[^ ]*node --max-old-space-size=[0-9]+ .*scripts/(arena|hanchan|ab)[.]ts'
+  if pgrep -f "$busy" > /dev/null; then
+    echo "another arena, hanchan or ab batch is still running:" >&2
+    pgrep -af "$busy" | head -3 | cut -c1-160 >&2
+    echo "wait for it, or stop its runner" >&2
     return 1
   fi
 

@@ -151,7 +151,9 @@ function opponentCurve(view: View, threats: Threat[], draws: number, iRiichi: bo
     byKey = new Map()
     curveCache.set(threats, byKey)
   }
-  const key = `${draws}:${iRiichi ? 1 : 0}:${TUNING.honba}:${TUNING.riskWeight}:${TUNING.placement}:${TUNING.placementTau}`
+  // The knobs that change a curve are part of its key, so experiments that
+  // switch them between runs never read a stale one.
+  const key = `${draws}:${iRiichi ? 1 : 0}:${TUNING.honba}:${TUNING.riskWeight}`
   const hit = byKey.get(key)
   if (hit) return hit
   const sigma: number[] = []
