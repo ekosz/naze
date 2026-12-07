@@ -74,7 +74,9 @@ as an open hand, where calls multiply how fast tiles arrive, and the better plan
 
 Far from tenpai the tree is narrowed to an evenly spaced sample of the draws at each depth. At the
 root, 手変わり tegawari is added: draws that do not lower shanten but leave a better hand after a
-swap.
+swap. Every discard that keeps the hand as close to tenpai as it can be is analysed this way. A
+discard that goes back a shanten is first scored on a narrow tree, and in full only if that puts
+it among the four best.
 
 ### Danger: counting waits
 
@@ -177,6 +179,10 @@ before a block is broken; first to a good-wait tenpai declares riichi; so does a
 is cheap to do; a far hand folds against a riichi with genbutsu, safest tile first; a good-wait
 tenpai chases a riichi; the dora is kept.
 
+`test/explain.test.ts` holds the explanations to what they may not say: a value for a hand that
+will not win, a change "from 3-shanten to 3-shanten", two equal figures offered as a difference.
+It plays a hand badly and well by turns and reads every explanation that comes out.
+
 The real test is play. `scripts/hanchan-parallel.sh` puts the evaluator's first choice in one seat
 against the three computer players for whole 半荘 hanchan (East 1 to South 4, scores carried, the
 seat rotating through the four starting positions) and reports where it finishes:
@@ -243,6 +249,37 @@ principle and not worse, or better by about two standard errors.
 | Step-back discount on winnings only | -18 +/- 30 | off |
 | No call margin | -6 +/- 41, calls rise from 32% to 50% of hands | off |
 | Fold weight 0.6; reserve term off | -13 +/- 30; -2 +/- 42 | unchanged |
+| Full analysis for every discard at the lowest shanten, not only the five ahead after the first pass | -12 +/- 15, 97% of hands unchanged, 206 to 285 ms a decision | on (a correction) |
+
+| No far-hand correction on the 国士無双 kokushi part of a forecast; a discard goes back only as the kind of hand it is played for | 0 +/- 24, 97% of hands unchanged; see below for what it was fitted to | on (corrections) |
+| The plan for a closed hand (stay closed, or call) chosen by the value the discard is graded on | +41 +/- 27, win 19.4% to 19.7%, deal-in 11.0% to 10.7%, 311 to 359 ms a decision | on |
+
+The full-analysis row is a correction to the grading more than to the play. Tegawari was added only to the
+five discards that led after a first pass without it, so a sixth lost whatever tegawari was worth
+to the others. In 南3局 with 338m 15p 3345s 東北發發 and 8s drawn, 東 and 北 are both guest winds
+and alike in every way; 東 was fifth, 北 sixth, and 北 was graded an inaccuracy, 150 points worse.
+With the full analysis for both they come out equal. `test/explain.test.ts` holds that position.
+
+**Kokushi was overrated twice over.** With 9m 1124679p 9s 南西白中 and 5s drawn at the first
+turn (eight of the thirteen kinds and a pair: 4 away as kokushi, 5 away as an ordinary hand), 6p
+was best and 西 a mistake by 660 points. `pnpm rollout` plays that hand out with the unseen tiles
+shuffled, one line keeping only terminals and honors and the other playing as a computer player
+does after 西. Over 20,000 hands each:
+
+| Line | Points a hand | Wins | Forecast before | Forecast now |
+|---|---|---|---|---|
+| Kokushi, 6p first | -1,008 +/- 30 | 1.22% (yakuman 1.20%) | 3.7% (kokushi alone 2.47%) | 2.3% (kokushi alone 1.03%) |
+| Ordinary, 西 first | -750 +/- 19 | 5.75% | 2.1% | 5.2% |
+
+Two things were wrong. The far-hand correction, which stands for draws that widen a hand,
+multiplied the kokushi forecast by 2.4, and kokushi cannot be widened: the tree's own 1.03% was
+already right. And "going back a shanten" was measured against the lowest count of any kind of
+hand, so every discard that played the ordinary hand was a step back from the kokushi count and
+had its winnings halved. A discard now goes back only if it also goes back as an ordinary hand.
+With both, 西 is 50 points behind 6p, which is "good". The rollout says the ordinary line is in
+fact the better one here by about 250 points, with a kokushi line that deals in 12.6% of the
+time against 7.2%; how much of that a better-played kokushi line would recover is not known, so
+the evaluator still leans to kokushi from eight kinds more than play supports.
 
 **The opponents were part of the problem.** Lowering every deal-in cost to 0.85, 0.7 and 0.55 of
 its value measured better each time (+117 +/- 40 at 0.85). The reason was not the evaluator: the
@@ -265,6 +302,18 @@ top table, so some of that gap is left.
   to tenpai, so it forecast a hand two or more away to win about half as often as it does. The
   forecast is multiplied by a measured table (`FAR_HAND_WIN`, by shanten, turn and open or closed),
   which makes the number right without making the tree see why.
+- **A hand is valued along one road at a time.** With 77m 99m 555s 77s and five loose tiles the
+  hand is two away as 七対子 chiitoitsu and also a 対々和 toitoi hand in waiting; the lookahead
+  values it closed or open and keeps the better, not as a hand that can still become either. The
+  plan used to be picked on the lookahead's raw figure and the discard then graded with the
+  far-hand correction and tegawari on top, so the loose 2m landed on the open plan and came out
+  120 points behind cutting a 5s from the triplet, and 2m and 9p, two loose tiles, could differ by
+  hundreds. The plan is now picked by the graded value (`planByValue`): 2m is best and the 5s an
+  inaccuracy. Letting a closed hand of pairs pon any of them inside the tree was tried as well; it
+  moved this position by 40 points and tripled the time for such hands, and was left out.
+- **Kokushi from eight kinds is still a little overrated** (see "Kokushi was overrated twice
+  over"). What a kokushi attempt costs in deal-ins, throwing middle tiles all hand, is charged at
+  the same rate as any other hand that is not tenpai.
 - **Going back a shanten is discounted by hand.** The tree finds tegawari only at the root, so it
   sees every improving draw of a slow hand but not all of a faster one's. Without a correction
   (`STEP_BACK_DISCOUNT`) it went backwards too often. Close to tenpai the tree is nearly exact and

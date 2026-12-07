@@ -12,7 +12,8 @@
  *   {{genbutsu}}    a glossary term, shown as 現物 genbutsu and clickable
  */
 
-import { type Kind, isHonor, kindStr, kindsStr } from '../engine/tiles'
+import { shantenKokushi, shantenStandard } from '../engine/shanten'
+import { type Kind, isHonor, isYaochuu, kindStr, kindsStr } from '../engine/tiles'
 import type { YakuId } from '../engine/yaku'
 import { BLOCK_RANK, type Block, blockOf, countBlocks, describeBlock, parseBlocks } from './blocks'
 import type { Threat } from './danger'
@@ -25,6 +26,8 @@ export interface Point {
   text: string
   /** Rough share of the difference this reason accounts for, in points. */
   weight: number
+  /** Extra reading rather than the verdict: shown closed, opened on request. */
+  fold?: boolean
 }
 
 export interface Explanation {
@@ -35,10 +38,25 @@ export interface Explanation {
 }
 
 const pct = (x: number): string => (x < 0.005 ? 'under 1%' : `${Math.round(x * 100)}%`)
+/** One decimal, for two chances close enough to round to the same whole number. */
+const pct1 = (x: number): string => `${(x * 100).toFixed(1)}%`
+/** "about 12%", or "under 1%": never "about under 1%". */
+const about = (x: number): string => (x < 0.005 ? 'under 1%' : `about ${pct(x)}`)
 const pts = (x: number): string => (Math.round(x / 10) * 10).toLocaleString('en-US')
+/** A list of tiles is only worth printing while it can be taken in at a glance. */
+const FEW = 9
+/** A hand this unlikely to win has no meaningful average value to quote. */
+const hopeless = (c: { winProb: number; winPoints: number }): boolean => c.winProb < 0.005 || c.winPoints < 100
+/** "wins about 12% of the time for about 3,900", or "almost never wins". */
+const wins = (c: { winProb: number; winPoints: number }): string =>
+  hopeless(c) ? 'almost never wins' : `wins ${about(c.winProb)} of the time for about ${pts(c.winPoints)}`
 const tile = (k: Kind, aka = false): string => `[[${aka ? `0${kindStr(k)[1]}` : kindStr(k)}]]`
 const tiles = (ks: Kind[]): string => (ks.length ? `[[${kindsStr(ks)}]]` : 'nothing')
 const label = (c: Candidate): string => `${tile(c.kind, c.aka)}${c.riichi ? ' with {{riichi}}' : ''}`
+
+/** "every win includes" / "about 40% of wins include" a yaku, and the short form for the other side. */
+const winsInclude = (share: number): string => (share >= 0.995 ? 'every win includes' : share < 0.005 ? 'almost no win includes' : `about ${pct(share)} of wins include`)
+const soMany = (share: number): string => (share >= 0.995 ? 'every one does' : share < 0.005 ? 'almost none do' : `about ${pct(share)} do`)
 
 function shantenWord(s: number): string {
   if (s <= 0) return '{{tenpai}}'
@@ -53,8 +71,8 @@ function who(me: number, seat: number): string {
 
 function threatWord(t: Threat): string {
   if (t.kind === 'riichi') return t.isDealer ? "'s {{oya}} {{riichi}}" : "'s {{riichi}}"
-  if (t.kind === 'open') return `'s open hand (tenpai about ${pct(t.tenpai)} of the time)`
-  return ` (silently tenpai about ${pct(t.tenpai)} of the time: {{dama}})`
+  if (t.kind === 'open') return `'s open hand (tenpai ${about(t.tenpai)} of the time)`
+  return ` (silently tenpai ${about(t.tenpai)} of the time: {{dama}})`
 }
 
 const GRADE_WORD: Record<GradeId, string> = {
@@ -100,13 +118,21 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
     const r = c.risks[0]
     const t = a.threats.find((x) => x.seat === r.seat)!
     const rb = b.risks.find((x) => x.seat === r.seat)
-    let text = `${tile(c.kind, c.aka)} is ${r.safety.label} against ${who(me, r.seat)}${threatWord(t)}: ${r.safety.detail}. It deals in ({{houjuu}}) about ${pct(r.prob)} of the time, and that costs about ${pts(r.cost)}.`
+    let text = `${tile(c.kind, c.aka)} is ${r.safety.label} against ${who(me, r.seat)}${threatWord(t)}: ${r.safety.detail}. It deals in ({{houjuu}}) ${about(r.prob)} of the time, and that costs about ${pts(r.cost)}.`
     if (a.view.doraValue[c.kind] > 0 || c.aka) text += ` It is also {{dora}}, which makes their hand a han bigger if it is the winning tile.`
     if (rb) {
+      const them = relativeSeat(me, r.seat)
       text +=
         rb.safety.id === 'genbutsu'
-          ? ` ${tile(b.kind, b.aka)} is {{genbutsu}}: ${rb.safety.detail}.`
-          : ` ${tile(b.kind, b.aka)} is ${rb.safety.label}: about ${pct(rb.prob)}.`
+          ? ` ${tile(b.kind, b.aka)} is {{genbutsu}} against ${them.jp} ${them.romaji}: ${rb.safety.detail}.`
+          : ` ${tile(b.kind, b.aka)} is ${rb.safety.label}: ${about(rb.prob)}.`
+    }
+    // Safe from one player is not safe from the table: say what the better tile still risks.
+    const other = b.risks.filter((x) => x.seat !== r.seat && x.prob >= 0.01).sort((x, y) => y.prob * y.cost - x.prob * x.cost)[0]
+    const otherThreat = other && a.threats.find((x) => x.seat === other.seat)
+    if (other && otherThreat) {
+      text += ` That is safety from one player, not from the table: against ${who(me, other.seat)}${threatWord(otherThreat)} it is ${other.safety.label} and deals in ${about(other.prob)} of the time, for about ${pts(other.cost)}.`
+      if (other.prob * other.cost < r.prob * r.cost) text += ` That is the smaller risk of the two.`
     }
     out.push({ title: 'Dangerous tile', text, weight: riskGap })
   }
@@ -118,22 +144,50 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
       .sort((x, y) => x.dealInCost - y.dealInCost)
       .slice(0, 3)
       .map((x) => x.kind)
-    const text = `Your hand is ${shantenWord(c.shanten)} and wins only about ${pct(c.winProb)} of the time, for about ${pts(c.winPoints)}. That is roughly ${pts(c.attack)} of expected gain against about ${pts(c.dealInCost + c.futureRisk)} of expected deal-ins if you keep pushing. This is the {{oshihiki}} (push/fold) judgement, and here it says fold: {{betaori}}. Your safest tiles are ${tiles(safest)}.`
+    // A hand the lookahead has given up on has no win to put a value on.
+    const weigh = hopeless(c)
+      ? `Your hand is ${shantenWord(c.shanten)}: too far away to win before this hand ends, so nothing stands against about ${pts(Math.max(c.dealInCost + c.futureRisk, riskGap))} of expected deal-ins if you keep pushing.`
+      : `Your hand is ${shantenWord(c.shanten)} and wins only ${about(c.winProb)} of the time, for about ${pts(c.winPoints)}. That is roughly ${pts(c.attack)} of expected gain against about ${pts(c.dealInCost + c.futureRisk)} of expected deal-ins if you keep pushing.`
+    const text = `${weigh} This is the {{oshihiki}} (push/fold) judgement, and here it says fold: {{betaori}}. Counting every opponent, the tiles that risk least are ${tiles(safest)}.`
     out.push({ title: 'Fold this hand', text, weight: gap * 0.6 })
   } else if (b.plan === 'push' && c.plan === 'fold' && c.dealInCost <= b.dealInCost) {
     const rb = b.risks[0]
-    let text = `You backed off, but this hand should push. After ${label(b)} it is ${shantenWord(b.shanten)}, winning about ${pct(b.winProb)} of the time for about ${pts(b.winPoints)}.`
-    if (rb && rb.prob > 0.005) text += ` The tile it has to throw is ${rb.safety.label}: only about ${pct(rb.prob)} to deal in.`
+    let text = `You backed off, but this hand should push. After ${label(b)} it is ${shantenWord(b.shanten)} and ${wins(b)}.`
+    if (rb && rb.prob > 0.005) text += ` The tile it has to throw is ${rb.safety.label}: only ${about(rb.prob)} to deal in.`
     text += ` Pushing is worth about ${pts(b.pushValue)}; folding from here is worth about ${pts(c.foldValue)} ({{oshihiki}}).`
     out.push({ title: 'Push this hand', text, weight: gap * 0.8 })
   }
 
-  // ---- speed
+  // ---- 国士無双 kokushi against an ordinary hand
   const sameSide = b.plan === 'push'
-  if (sameSide) {
+  // The two discards play two different hands, and their shanten counts are
+  // not steps of the same road: neither "goes back" on the other.
+  const kokushiOf = (x: Candidate): number => x.node.yaku.get('kokushi') ?? 0
+  const orphans = kokushiOf(b) >= 0.5 && kokushiOf(c) < 0.5 ? b : kokushiOf(c) >= 0.5 && kokushiOf(b) < 0.5 ? c : null
+  if (sameSide && orphans) {
+    const plain = orphans === b ? c : b
+    const kept = a.view.counts.slice()
+    kept[orphans.kind]--
+    let kinds = 0
+    let pair = false
+    for (let k = 0; k < 34; k++) {
+      if (!isYaochuu(k) || kept[k] === 0) continue
+      kinds++
+      if (kept[k] >= 2) pair = true
+    }
+    const other = a.view.counts.slice()
+    other[plain.kind]--
+    let text = `This hand can be counted two ways. It holds ${kinds} of the thirteen terminal and honor kinds${pair ? ' with a pair among them' : ''}, so as {{yaku:kokushi}} it is ${shantenWord(shantenKokushi(kept))}; as an ordinary hand it is ${shantenWord(shantenStandard(other, 0))}. ${tile(orphans.kind, orphans.aka)} gives up the ordinary hand to go for kokushi, which ${wins(orphans)}. ${tile(plain.kind, plain.aka)} plays the ordinary hand, which ${wins(plain)}.`
+    if (gap <= 110) text += ` From ${kinds} kinds the two are close: either is a reasonable way to play it.`
+    else text += orphans === b ? ` The 役満 yakuman is rare, but large enough to come out ahead here.` : ` A yakuman that rare does not pay for giving up the ordinary hand.`
+    out.push({ title: '{{yaku:kokushi}} or an ordinary hand', text, weight: gap })
+  }
+
+  // ---- speed
+  if (sameSide && !orphans) {
     const bBlock = blockOf(blocks, b.kind)
     const cBlock = blockOf(blocks, c.kind)
-    if (c.shanten > b.shanten) {
+    if (c.shanten > b.shanten && c.stepsBack > b.stepsBack) {
       let text = `${tile(c.kind, c.aka)} takes the hand from ${shantenWord(b.shanten)} back to ${shantenWord(c.shanten)}: {{shanten-modoshi}}.`
       if (cBlock && cBlock.type !== 'single') text += ` It breaks ${describeBlock(cBlock)}.`
       if (bBlock) text += ` ${tile(b.kind, b.aka)} comes from ${describeBlock(bBlock)}, which the hand does not need.`
@@ -148,49 +202,88 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
         if (b.ukeire >= 5 && c.ukeire <= 4) text += ` A wait of five or more live tiles is a good shape ({{ryoukei}}); four or fewer is a bad one ({{gukei}}).`
         out.push({ title: 'Better wait', text, weight: (b.winProb - c.winProb) * b.winPoints })
       }
-    } else if (b.ukeire - c.ukeire >= 1 && b.winProb > c.winProb) {
+    } else if (b.shanten > c.shanten && b.stepsBack > c.stepsBack) {
+      // The better move is the one that steps back.
+      out.push({
+        title: 'A step back that pays',
+        text: `${tile(b.kind, b.aka)} takes the hand back to ${shantenWord(b.shanten)} on purpose. The hand it heads for ${wins(b)}; staying ${shantenWord(c.shanten)} with ${tile(c.kind, c.aka)}, it ${wins(c)}.`,
+        weight: gap * 0.5,
+      })
+    } else if (b.shanten === c.shanten && b.ukeire - c.ukeire >= 1 && b.winProb > c.winProb) {
       const lost = b.accept.filter((k) => !c.accept.includes(k))
-      let text = `{{ukeire}} (tile acceptance): after ${tile(b.kind, b.aka)}, ${b.ukeire} live tiles improve the hand (${tiles(b.accept)}); after ${tile(c.kind, c.aka)}, only ${c.ukeire}.`
-      if (lost.length) text += ` You give up ${tiles(lost)}.`
+      const which = b.accept.length <= FEW ? ` (${tiles(b.accept)})` : ''
+      let text = `{{ukeire}} (tile acceptance): after ${tile(b.kind, b.aka)}, ${b.ukeire} live tiles improve the hand${which}; after ${tile(c.kind, c.aka)}, only ${c.ukeire}.`
+      if (lost.length && lost.length <= FEW) text += ` You give up ${tiles(lost)}.`
       if (bBlock && cBlock && bBlock !== cBlock) {
         const weaker = BLOCK_RANK.indexOf(bBlock.type) < BLOCK_RANK.indexOf(cBlock.type)
         if (weaker) text += ` The weakest part of the hand is ${describeBlock(bBlock)}; you cut into ${describeBlock(cBlock)} instead.`
         if (countBlocks(blocks) >= 6) text += ` The hand has six blocks and only needs five ({{five-block}}), so one has to go: make it the weakest.`
       }
       out.push({ title: 'Tile efficiency', text, weight: (b.winProb - c.winProb) * b.winPoints })
-    } else if (b.winProb - c.winProb > 0.01) {
-      const tenpaiNext = b.shanten === 1
-      let text = `Both discards accept about the same number of tiles now (${b.ukeire} and ${c.ukeire}), but they lead to different hands. `
-      if (tenpaiNext) {
-        text += `After ${tile(b.kind, b.aka)} the tenpai you reach has ${b.node.nextUkeire.toFixed(1)} live winning tiles on average and a good wait ({{ryoukei}}) ${pct(b.node.goodShape)} of the time; after ${tile(c.kind, c.aka)}, ${c.node.nextUkeire.toFixed(1)} and ${pct(c.node.goodShape)}.`
-      } else {
-        text += `One step on, ${tile(b.kind, b.aka)} leaves ${b.node.nextUkeire.toFixed(0)} useful tiles on average; ${tile(c.kind, c.aka)} leaves ${c.node.nextUkeire.toFixed(0)}.`
+    } else if (b.shanten === c.shanten && b.winProb - c.winProb > 0.01) {
+      // Say only what differs: two figures that print the same are not a reason.
+      const tb = tile(b.kind, b.aka)
+      const tc = tile(c.kind, c.aka)
+      const near = Math.abs(b.ukeire - c.ukeire) <= 2
+      const parts: string[] = []
+      // Only figures that speak for the better move: one that points the other way explains nothing.
+      const wider = b.node.nextUkeire > c.node.nextUkeire
+      if (b.shanten === 1) {
+        const nb = b.node.nextUkeire.toFixed(1)
+        const nc = c.node.nextUkeire.toFixed(1)
+        if ((wider && nb !== nc) || (b.node.goodShape > c.node.goodShape && pct(b.node.goodShape) !== pct(c.node.goodShape))) {
+          parts.push(`After ${tb} the tenpai you reach has ${nb} live winning tiles on average and a good wait ({{ryoukei}}) ${pct(b.node.goodShape)} of the time; after ${tc}, ${nc} and ${pct(c.node.goodShape)}.`)
+        }
+      } else if (wider && b.node.nextUkeire.toFixed(0) !== c.node.nextUkeire.toFixed(0)) {
+        parts.push(`One step on, ${tb} leaves ${b.node.nextUkeire.toFixed(0)} useful tiles on average; ${tc} leaves ${c.node.nextUkeire.toFixed(0)}.`)
       }
-      if (b.flexTiles - c.flexTiles >= 6) text += ` It also keeps ${b.flexTiles} tiles that improve the shape without lowering shanten ({{tegawari}}), against ${c.flexTiles}.`
+      if (b.refined && c.refined && b.flexTiles - c.flexTiles >= 6) {
+        parts.push(`${tb} keeps ${b.flexTiles} live tiles that improve the shape without lowering shanten ({{tegawari}}); ${tc} keeps ${c.flexTiles}.`)
+      }
       if (bBlock && cBlock && bBlock !== cBlock && BLOCK_RANK.indexOf(bBlock.type) < BLOCK_RANK.indexOf(cBlock.type)) {
-        text += ` In block terms: ${describeBlock(bBlock)} is worth less than ${describeBlock(cBlock)}.`
+        parts.push(`In block terms: ${describeBlock(bBlock)} is worth less than ${describeBlock(cBlock)}.`)
       }
-      out.push({ title: 'Shape of the next step', text, weight: (b.winProb - c.winProb) * b.winPoints })
+      if (b.mode === 'open' && a.view.counts[c.kind] === 2 && a.view.counts[b.kind] !== 2) {
+        parts.push(`${tc} breaks the ${tiles([c.kind, c.kind])} pair ({{toitsu}}). This hand is best finished by calling ({{naki}}), and then a pair is worth more than usual: it can be completed by {{pon}} from any player, where a run can only be called from the player on your left.`)
+      }
+      if (parts.length === 0) parts.push(`No single step shows it, but added up over the rest of the hand ${tb} wins ${about(b.winProb)} of the time and ${tc} ${about(c.winProb)}.`)
+      const intro = near
+        ? `Both discards accept about the same number of tiles now (${b.ukeire} and ${c.ukeire}), but they lead to different hands.`
+        : `${tc} accepts more tiles now (${c.ukeire} against ${b.ukeire}), but ${tb} leads to better hands.`
+      out.push({ title: 'Shape of the next step', text: `${intro} ${parts.join(' ')}`, weight: (b.winProb - c.winProb) * b.winPoints })
     }
   }
 
   // ---- value
   const valueGap = (b.winPoints - c.winPoints) * Math.min(b.winProb, c.winProb)
-  if (sameSide && b.winPoints - c.winPoints > 300 && valueGap > gap * 0.2) {
+  if (sameSide && !orphans && b.winPoints - c.winPoints > 300 && valueGap > gap * 0.2) {
+    const tb = tile(b.kind, b.aka)
+    const tc = tile(c.kind, c.aka)
+    // Where the extra value comes from, most telling first.
     const reasons: string[] = []
-    if (c.aka) reasons.push(`${tile(c.kind, true)} is an {{akadora}}, worth one han on its own`)
-    else if (a.view.doraValue[c.kind] > 0) reasons.push(`${tile(c.kind)} is {{dora}}, worth one han each`)
-    const gained: string[] = []
-    for (const [id, share] of b.node.yaku) {
-      const other = c.node.yaku.get(id) ?? 0
-      if (share - other >= 0.2 && id !== 'riichi' && id !== 'menzen-tsumo' && id !== 'ippatsu') {
-        gained.push(`{{yaku:${id}}} (in ${pct(share)} of wins against ${pct(other)})`)
+    if (c.aka) reasons.push(`${tile(c.kind, true)} is an {{akadora}}, worth one han on its own.`)
+    else if (a.view.doraValue[c.kind] > 0) reasons.push(`${tile(c.kind)} is {{dora}}, worth one han each.`)
+    const gained = [...b.node.yaku]
+      .map(([id, share]) => ({ id, share, other: c.node.yaku.get(id) ?? 0 }))
+      .filter((y) => y.share - y.other >= 0.1 && y.id !== 'riichi' && y.id !== 'menzen-tsumo' && y.id !== 'ippatsu')
+      .sort((x, y) => y.share - y.other - (x.share - x.other))
+      .slice(0, 2)
+    for (const y of gained) reasons.push(`After ${tb}, ${winsInclude(y.share)} {{yaku:${y.id}}}; after ${tc}, ${soMany(y.other)}.`)
+    if (reasons.length === 0 || b.node.dora - c.node.dora >= 0.25) {
+      const held: Kind[] = []
+      for (let k = 0; k < 34; k++) if (a.view.counts[k] > 0 && a.view.doraValue[k] > 0 && k !== c.kind) held.push(k)
+      if (b.node.dora - c.node.dora >= 0.1) {
+        const whose = held.length ? `The {{dora}} in your hand (${tiles(held)})` : `{{dora}}`
+        reasons.push(`${whose} stays in more of the hands that win after ${tb}: ${b.node.dora.toFixed(1)} a win on average, against ${c.node.dora.toFixed(1)} after ${tc}.`)
       }
     }
-    if (gained.length) reasons.push(`${tile(b.kind, b.aka)} keeps ${gained.join(' and ')}`)
-    let text = `The hand is worth about ${pts(b.winPoints)} when it wins after ${tile(b.kind, b.aka)}, against about ${pts(c.winPoints)} after ${tile(c.kind, c.aka)}.`
-    if (reasons.length) text += ` ${reasons.join('; ')}.`
-    text += ` Each han roughly doubles a hand below {{mangan}}, so value is often worth a little speed.`
+    if (b.mode !== 'open' && c.mode === 'open') reasons.push(`After ${tc} the hand is best finished by calling ({{naki}}), and an open hand has no {{riichi}}, no {{uradora}}, and a han less from most yaku.`)
+    if (reasons.length === 0 && b.node.han - c.node.han >= 0.1) reasons.push(`A win after ${tb} averages ${b.node.han.toFixed(1)} han; after ${tc}, ${c.node.han.toFixed(1)}.`)
+    if (reasons.length === 0) reasons.push(`No one yaku or dora accounts for it: the hands ${tb} leads to are a little bigger across the board (fu, and small chances at several yaku).`)
+    let text = `The hand is worth about ${pts(b.winPoints)} when it wins after ${tb}, against about ${pts(c.winPoints)} after ${tc}. ${reasons.join(' ')}`
+    // The trade the player made, if there was one: say that it was seen and why it loses.
+    if (c.winProb > b.winProb + 0.002) text += ` ${tc} does win a little more often (${pct1(c.winProb)} against ${pct1(b.winProb)}), but each han roughly doubles a hand below {{mangan}}, so here the value is worth more than the speed.`
+    else text += ` Each han roughly doubles a hand below {{mangan}}.`
     out.push({ title: 'Hand value', text, weight: valueGap })
   }
 
@@ -199,7 +292,7 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
     const yaku = topYaku(b)
     out.push({
       title: 'Plan to call',
-      text: `After ${tile(b.kind, b.aka)} the hand is best finished open ({{naki}})${yaku ? `, with ${yaku} as its yaku` : ''}: calling makes it about ${pct(b.winProb)} to win. Keep the tiles you would call on.`,
+      text: `After ${tile(b.kind, b.aka)} the hand is best finished open ({{naki}})${yaku ? `, with ${yaku} as its yaku` : ''}: calling makes it ${about(b.winProb)} to win. Keep the tiles you would call on.`,
       weight: gap * 0.3,
     })
   }
@@ -232,7 +325,7 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
   if (out.length === 0) {
     out.push({
       title: 'Close call',
-      text: `${label(b)}: wins ${pct(b.winProb)} for about ${pts(b.winPoints)}, deal-in risk ${pct(b.dealIn)}. ${label(c)}: wins ${pct(c.winProb)} for about ${pts(c.winPoints)}, deal-in risk ${pct(c.dealIn)}. The difference is about ${pts(gap)} points of expected value.`,
+      text: `${label(b)} ${wins(b)}, with a deal-in risk of ${pct(b.dealIn)}. ${label(c)} ${wins(c)}, with a deal-in risk of ${pct(c.dealIn)}. The difference is about ${pts(gap)} points of expected value.`,
       weight: gap,
     })
   }
@@ -301,7 +394,7 @@ function kanPoints(a: { view: TurnAnalysis['view']; threats: Threat[] }, k: KanC
   if (k.type === 'minkan') {
     out.push({
       title: 'It opens the hand',
-      text: `Taking the fourth tile from a discard shows the set and ends any chance of {{riichi}}. After it the hand wins about ${pct(k.stay.winProb)} of the time for about ${pts(k.stay.winPoints)}.`,
+      text: `Taking the fourth tile from a discard shows the set and ends any chance of {{riichi}}. After it the hand ${wins(k.stay)}.`,
       weight: -100,
     })
   }
@@ -320,6 +413,32 @@ export function explainKan(a: TurnAnalysis, k: KanChoice): Explanation {
   return { grade: k.grade, loss: k.loss, headline, points: kanPoints(a, k, false) }
 }
 
+/**
+ * After a discard of mine was won on: what its chances were against the
+ * winner, and whom it was and was not safe from. A tile is 現物 genbutsu
+ * against one player; that says nothing about the other two.
+ */
+export function explainDealIn(a: TurnAnalysis, c: Candidate, winner: number): string {
+  const me = a.view.me
+  const line = c.risks.find((r) => r.seat === winner)
+  const t = a.threats.find((x) => x.seat === winner)
+  if (!line || !t) return ''
+  const thrown = tile(c.kind, c.aka)
+  let text = `Against ${who(me, winner)}${threatWord(t)}, ${thrown} was ${line.safety.label}: ${line.safety.detail}. It was ${about(line.prob)} to deal in.`
+  const safeFrom = c.risks.filter((r) => r.seat !== winner && r.safety.id === 'genbutsu' && a.threats.some((x) => x.seat === r.seat && (x.kind === 'riichi' || x.tenpai >= 0.2)))
+  if (safeFrom.length) {
+    const names = safeFrom.map((r) => relativeSeat(me, r.seat)).map((r) => `${r.jp} ${r.romaji}`)
+    text += ` It was {{genbutsu}} against ${names.join(' and ')}, and only against them: {{furiten}} stops a player winning on a tile from their own discards, and says nothing about anyone else's hand.`
+  }
+  if (c.grade === 'best') {
+    text += ` It was still the right tile to throw: counting every opponent, no other discard was clearly better.`
+    if (line.prob >= 0.01 && line.prob < 0.34) text += ` A chance this size comes up about one time in ${Math.round(1 / line.prob)}.`
+  } else {
+    text += ` The better discard was ${label(a.best)}, by about ${pts(c.loss)} points.`
+  }
+  return text
+}
+
 /** Explain the player's discard against the evaluator's choice. */
 export function explainTurn(a: TurnAnalysis, chosen: Candidate): Explanation {
   const best = a.best
@@ -336,15 +455,33 @@ export function explainTurn(a: TurnAnalysis, chosen: Candidate): Explanation {
     return { grade: chosen.grade, loss: chosen.loss, headline, points }
   }
   if (chosen === best || chosen.grade === 'best') {
-    // Right move: say what makes it right, against the most natural alternative.
+    // Right move. What makes it right is shown against the best move that is
+    // really worse (one within the "best" margin has nothing to contrast), and
+    // kept folded: the verdict is the answer, the comparison is further reading.
     const rival = a.candidates.find((c) => c !== chosen && c.grade !== 'best') ?? a.candidates.find((c) => c !== chosen)
     const points = rival ? contrast(a, chosen, rival) : []
     if (rival) for (const p of points) p.text = p.text.replace(/\bYou backed off\b/, 'Backing off would be a mistake').replace(/\bYou give up\b/, 'That gives up')
+    // Other discards that come out the same, so the player is not left
+    // wondering whether theirs was the only right answer.
+    const equals = a.candidates.filter((c) => c !== chosen && c !== best && c.grade === 'best' && c.kind !== chosen.kind).slice(0, 3)
+    const names = equals.map(label)
+    const also = names.length ? ` ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} are` : `${names[0]} is`} just as good.` : ''
+    let why = ''
+    if (rival) {
+      const behind = rival.loss - chosen.loss
+      const margin = behind < 10 ? 'about the same' : `about ${pts(behind)} points behind`
+      why =
+        rival.kind === chosen.kind && rival.aka === chosen.aka
+          ? rival.riichi
+            ? `Why not declare {{riichi}}? (${margin})`
+            : `Why not stay {{dama}}? (${margin})`
+          : `Why not ${label(rival)}? The next best, ${margin}`
+    }
     return {
       grade: 'best',
       loss: chosen.loss,
-      headline: chosen === best ? `Best move: ${label(chosen)}.` : `${label(chosen)} is as good as ${label(best)}.`,
-      points: rival ? [{ title: `Why not ${label(rival).replace(' with {{riichi}}', '')}?`, text: points.map((p) => p.text).join(' '), weight: 0 }] : [],
+      headline: (chosen === best ? `Best move: ${label(chosen)}.` : `${label(chosen)} is as good as ${label(best)}.`) + also,
+      points: rival ? [{ title: why, text: points.map((p) => p.text).join(' '), weight: 0, fold: true }] : [],
     }
   }
   const points = contrast(a, best, chosen)
@@ -392,7 +529,7 @@ export function explainCall(a: CallAnalysis, chosen: CallChoice): Explanation {
       const other = b.kan ? c : b
       points.push({
         title: b.kan ? 'Against the alternative' : 'Instead',
-        text: `${callLabel(other)} leaves a hand that wins ${pct(other.winProb)} of the time for about ${pts(other.winPoints)}.`,
+        text: `${callLabel(other)} leaves a hand that ${wins(other)}.`,
         weight: 0,
       })
       return
@@ -400,10 +537,20 @@ export function explainCall(a: CallAnalysis, chosen: CallChoice): Explanation {
     const bCalls = b.action !== 'pass'
     const cCalls = c.action !== 'pass'
     if (bCalls && !cCalls) {
-      let text = `Calling ${called} takes the hand from ${shantenWord(c.shanten)} to ${shantenWord(b.shanten)}: it wins about ${pct(b.winProb)} of the time instead of ${pct(c.winProb)}.`
-      text += ` Open, it is worth about ${pts(b.winPoints)} against about ${pts(c.winPoints)} closed, so you trade value for speed and come out ahead.`
       const yaku = topYaku(bc)
-      if (yaku) text += ` The hand keeps a yaku after the call: ${yaku}.`
+      const odds = `it wins ${about(b.winProb)} of the time instead of ${pct(c.winProb)}`
+      let text: string
+      if (b.shanten < c.shanten) {
+        text = `Calling ${called} takes the hand from ${shantenWord(c.shanten)} to ${shantenWord(b.shanten)}: ${odds}.`
+        if (yaku) text += ` The hand keeps a yaku after the call: ${yaku}.`
+      } else {
+        // The count does not move (a hand counted towards 七対子 chiitoitsu, or
+        // a set that was already complete in the count), but the hand does.
+        text = `Calling ${called} does not bring the hand a step closer to tenpai: it is ${shantenWord(b.shanten)} either way. What changes is how it can be finished: ${yaku ? `${yaku} is now its yaku, and ` : ''}once it is open every other set can be taken from a discard as well as drawn. So ${odds}.`
+      }
+      if (hopeless(c)) text += ` Open, it is worth about ${pts(b.winPoints)}.`
+      else if (b.winPoints < c.winPoints) text += ` Open, it is worth about ${pts(b.winPoints)} against about ${pts(c.winPoints)} closed, so you trade value for speed and come out ahead.`
+      else text += ` It is worth no less for it: about ${pts(b.winPoints)} open against about ${pts(c.winPoints)} closed.`
       if (b.follow) text += ` After calling, discard ${tile(b.follow.kind, b.follow.aka)}.`
       points.push({ title: 'Speed is worth more here', text, weight: gap })
     } else if (!bCalls && cCalls) {
@@ -415,7 +562,7 @@ export function explainCall(a: CallAnalysis, chosen: CallChoice): Explanation {
           weight: gap,
         })
       } else {
-        let text = `Closed, this hand wins about ${pct(bc.winProb)} of the time for about ${pts(bc.winPoints)}. After the call it wins ${pct(cc.winProb)} but only for about ${pts(cc.winPoints)}: {{riichi}}, {{uradora}} and the other closed-hand han are gone.`
+        let text = `Closed, this hand ${wins(bc)}. After the call it ${hopeless(cc) ? 'almost never wins' : `wins ${pct(cc.winProb)} but only for about ${pts(cc.winPoints)}`}: {{riichi}}, {{uradora}} and the other closed-hand han are gone.`
         if (cc.shanten >= bc.shanten) text += ` The call does not even bring the hand closer to tenpai.`
         else if (bc.shanten <= 1 && bc.ukeire >= 14) text += ` The hand was already close with a wide shape, so staying {{menzen}} costs little speed.`
         points.push({ title: 'Value is worth more here', text, weight: gap })
@@ -430,7 +577,7 @@ export function explainCall(a: CallAnalysis, chosen: CallChoice): Explanation {
     } else {
       points.push({
         title: 'Which call',
-        text: `${callLabel(b)} leaves a hand that wins ${pct(b.winProb)} for about ${pts(b.winPoints)}; ${callLabel(c)} leaves one that wins ${pct(c.winProb)} for about ${pts(c.winPoints)}.`,
+        text: `${callLabel(b)} leaves a hand that ${wins(b)}; ${callLabel(c)} leaves one that ${wins(c)}.`,
         weight: gap,
       })
     }

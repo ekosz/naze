@@ -16,6 +16,7 @@
     "calibrate": "tsx scripts/calibrate.ts",
     "selfplay": "tsx scripts/selfplay.ts",
     "try": "tsx scripts/try.ts",
+    "rollout": "tsx scripts/rollout.ts",
     "hanchan": "scripts/hanchan-parallel.sh"
   },
   "dependencies": {

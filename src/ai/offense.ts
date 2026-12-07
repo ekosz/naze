@@ -54,6 +54,11 @@ export interface Node {
   furiten: boolean
   /** Share of this hand's wins that include each yaku. */
   yaku: Map<YakuId, number>
+  /** Average han of a win, and how many of them are dora (red fives included). For the explanation only. */
+  han: number
+  dora: number
+  /** Share of this hand's expected winnings that come from 国士無双 kokushi. */
+  kokushiPts: number
   /** Average ukeire one step later (for tenpai children: live winning tiles). */
   nextUkeire: number
   /** Share of the next step that is 良形 ryoukei (a wait or shape of 6+ tiles). */
@@ -265,6 +270,9 @@ function emptyNode(s: number, draws: number): Node {
     waits: [],
     furiten: false,
     yaku: new Map(),
+    han: 0,
+    dora: 0,
+    kokushiPts: 0,
     nextUkeire: 0,
     goodShape: 0,
     q: 0,
@@ -333,9 +341,17 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
     if (shown) {
       yakuWeight += liveK
       for (const y of shown.yaku) node.yaku.set(y.id, (node.yaku.get(y.id) ?? 0) + liveK)
+      node.han += liveK * shown.han
+      node.dora += liveK * (shown.dora + shown.aka)
     }
   }
   for (const [id, w] of node.yaku) node.yaku.set(id, w / yakuWeight)
+  if (yakuWeight > 0) {
+    node.han /= yakuWeight
+    node.dora /= yakuWeight
+  }
+  // Thirteen orphans is never also an ordinary hand: a tenpai is all kokushi or none.
+  node.kokushiPts = (node.yaku.get('kokushi') ?? 0) > 0.5 ? 1 : 0
   node.ukeire = liveTotal
   node.accept = waitKinds
   const p = Math.min(0.9, pTsumo + pRon)
@@ -605,19 +621,30 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
   // Summaries for the explanation.
   let wSum = 0
   let nSum = 0
+  let hSum = 0
   for (const kid of kids) {
+    const wh = kid.q * (kid.child.h[left] + 1e-9)
+    hSum += wh
+    node.kokushiPts += wh * kid.child.kokushiPts
     nSum += kid.n
     node.nextUkeire += kid.n * kid.child.ukeire
     if (kid.child.ukeire >= (kid.child.shanten === 0 ? 6 : 16)) node.goodShape += kid.n
     const w = kid.q * (kid.child.f[left] + 1e-9)
     wSum += w
     for (const [id, share] of kid.child.yaku) node.yaku.set(id, (node.yaku.get(id) ?? 0) + w * share)
+    node.han += w * kid.child.han
+    node.dora += w * kid.child.dora
   }
   if (nSum > 0) {
     node.nextUkeire /= nSum
     node.goodShape /= nSum
   }
-  if (wSum > 0) for (const [id, v] of node.yaku) node.yaku.set(id, v / wSum)
+  if (hSum > 0) node.kokushiPts /= hSum
+  if (wSum > 0) {
+    for (const [id, v] of node.yaku) node.yaku.set(id, v / wSum)
+    node.han /= wSum
+    node.dora /= wSum
+  }
   ctx.cache.set(key, node)
   return node
 }

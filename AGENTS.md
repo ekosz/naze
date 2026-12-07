@@ -14,6 +14,7 @@ pnpm try          # rank and explain hand-built positions
 pnpm calibrate    # danger model against simulated outcomes and the published table
 pnpm arena 100 16 # evaluator in seat 0 against the bots: hands per process, processes
 pnpm hanchan 20 16 # the same over whole hanchan, judged by placement (the figure that counts)
+pnpm rollout 20000 # one starting hand played out both ways: 国士無双 kokushi or an ordinary hand
 ./scripts/ab-parallel.sh 110 28 --hands --b=riskWeight=1.2   # two versions on the same deals
 ```
 
@@ -29,7 +30,7 @@ src/ai/        view (what a seat may know), danger (waits an opponent may hold),
 src/content/   the glossary
 src/ui/        React; game.ts is the trainer loop
 src/api.ts     the headless API
-scripts/       naze (CLI), try, calibrate, selfplay, arena, hanchan, ab (paired A/B),
+scripts/       naze (CLI), try, calibrate, selfplay, arena, hanchan, ab (paired A/B), rollout,
                workers.sh (the parallel runner the *-parallel.sh scripts share)
 docs/          ai-design.md: how the evaluator works, its sources, its limits
 ```

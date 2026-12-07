@@ -89,7 +89,8 @@ export interface DecisionView {
   grade: string
   loss: number
   headline: string
-  points: { title: string; text: string }[]
+  /** `fold`: further reading under a right answer, which the UI shows closed. */
+  points: { title: string; text: string; fold?: boolean }[]
 }
 
 export interface SessionView {
@@ -206,7 +207,7 @@ function choiceView(c: CallChoice): CandidateView {
 }
 
 function decisionView(action: string, best: string, e: Explanation): DecisionView {
-  return { action, best, grade: e.grade, loss: Math.round(e.loss), headline: e.headline, points: e.points.map((p) => ({ title: p.title, text: p.text })) }
+  return { action, best, grade: e.grade, loss: Math.round(e.loss), headline: e.headline, points: e.points.map((p) => ({ title: p.title, text: p.text, ...(p.fold ? { fold: true } : {}) })) }
 }
 
 /** A tile in `hand` matching "5m" (plain five if there is one) or "0m" (the red five). */

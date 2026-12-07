@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { defaultStyles, stepTable, type Table } from '../src/ai/driver'
 import { Round } from '../src/engine/game'
-import { parseTiles } from '../src/engine/tiles'
+import { shanten } from '../src/engine/shanten'
+import { countsOfTiles, kindOf, parseTiles } from '../src/engine/tiles'
 
 describe('a round of mahjong', () => {
   it('conserves tiles and points over many computer-played hands', () => {
@@ -27,6 +28,53 @@ describe('a round of mahjong', () => {
     expect(ends.tsumo).toBeGreaterThan(30)
     expect(ends.ron).toBeGreaterThan(30)
     expect(ends.ryuukyoku).toBeGreaterThan(10)
+  })
+
+  it('never lets a furiten hand win by ron', () => {
+    // Checked from outside the engine: the winner's waits against what the winner
+    // has thrown, and against what the others threw since the winner's last discard
+    // (since the declaration, for a hand in riichi).
+    let rons = 0
+    for (let g = 0; g < 400; g++) {
+      const round = new Round({ seed: 5000 + g })
+      const table: Table = { round, human: -1, styles: defaultStyles(-1) }
+      const passed: number[][] = [[], [], [], []]
+      const seen = [0, 0, 0, 0]
+      let more = true
+      while (more) {
+        more = stepTable(table)
+        for (let s = 0; s < 4; s++) {
+          const p = round.players[s]
+          while (seen[s] < p.discards.length) {
+            const d = p.discards[seen[s]++]
+            // My own discard lifts temporary furiten, unless I was already in riichi.
+            if (!p.riichi || d.riichi) passed[s] = []
+            for (let o = 0; o < 4; o++) if (o !== s) passed[o].push(kindOf(d.tile))
+          }
+        }
+      }
+      const r = round.result!
+      if (r.type !== 'ron') continue
+      for (const w of r.wins) {
+        rons++
+        const win = kindOf(w.winTile)
+        const counts = countsOfTiles(w.hand.filter((t) => t !== w.winTile))
+        const waits: number[] = []
+        for (let k = 0; k < 34; k++) {
+          if (counts[k] >= 4) continue
+          counts[k]++
+          if (shanten(counts, w.melds.length) === -1) waits.push(k)
+          counts[k]--
+        }
+        expect(waits).toContain(win)
+        const own = round.players[w.seat].discards.map((d) => kindOf(d.tile))
+        expect(own.filter((k) => waits.includes(k)), `seed ${5000 + g}: won on a wait in its own discards`).toEqual([])
+        // The winning discard itself is the last tile on the list.
+        const let_go = passed[w.seat].slice(0, -1)
+        expect(let_go.filter((k) => waits.includes(k)), `seed ${5000 + g}: won after letting a winning tile go`).toEqual([])
+      }
+    }
+    expect(rons).toBeGreaterThan(60)
   })
 
   it('is the same hand every time for the same seed', () => {

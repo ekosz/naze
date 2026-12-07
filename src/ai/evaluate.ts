@@ -80,6 +80,10 @@ export interface Candidate {
   flex: number
   /** Live tiles that improve the shape without lowering shanten. */
   flexTiles: number
+  /** The full analysis was run for this discard: only then are flex and flexTiles known. */
+  refined: boolean
+  /** How many shanten this discard gives up (see BuildArgs.stepsBack). */
+  stepsBack: number
   reserve: number
   /** Kind left in hand as the next tile to go, and how dangerous it would be. */
   reserveTile: Kind | null
@@ -255,6 +259,8 @@ interface PlanEval {
   mode: Mode
   wantsToCall: boolean
   score: number
+  /** The other way this hand could be played (closed, or by calling), when there are two. */
+  other?: PlanEval
 }
 
 interface EvalSetup {
@@ -406,7 +412,9 @@ function evalPlans(
     const ctxOpen = openCtx()
     const nodeOpen = evalNode(ctxOpen, counts, 0)
     const score = planValue(nodeOpen, draws, ctxOpen.tenpaiValue)
-    if (score > best.score) best = { node: nodeOpen, ctx: ctxOpen, mode: 'open', wantsToCall: true, score }
+    const open: PlanEval = { node: nodeOpen, ctx: ctxOpen, mode: 'open', wantsToCall: true, score }
+    if (score > best.score) best = { ...open, other: best }
+    else best.other = open
   }
   return best
 }
@@ -463,6 +471,18 @@ function farLift(setup: EvalSetup, shantenNow: number): number {
   const open = setup.melds.some((m) => m.type !== 'ankan') ? 1 : 0
   const turn = setup.view.turn
   return FAR_HAND_WIN[open][Math.min(4, shantenNow) - 2][turn <= 4 ? 0 : turn <= 8 ? 1 : turn <= 12 ? 2 : 3]
+}
+
+/**
+ * Apply the far-hand correction to a forecast. `keep` is what a step-back
+ * discount has already left of the node's own curves.
+ */
+function lifted(node: Node, draws: number, lift: number, winProb: number, attack: number, keep = 1): { winProb: number; attack: number } {
+  if (lift === 1) return { winProb, attack }
+  // The kokushi part of the forecast stays as the tree gave it.
+  const fK = TUNING.plainKokushi ? Math.min(winProb, node.f[draws] * (node.yaku.get('kokushi') ?? 0) * keep) : 0
+  const hK = TUNING.plainKokushi ? Math.min(attack, node.h[draws] * node.kokushiPts * keep) : 0
+  return { winProb: Math.min(0.95, (winProb - fK) * lift + fK), attack: (attack - hK) * lift + hK }
 }
 
 /**
@@ -601,7 +621,6 @@ interface BuildArgs {
 
 function buildCandidate(a: BuildArgs): Candidate {
   const { setup, counts } = a
-  const { view, threats, draws } = setup
   const k = kindOf(a.tile)
   // Throwing this tile matters for furiten only if the hand left behind could
   // come to wait on it: it keeps a copy, or a neighbour within two.
@@ -609,6 +628,22 @@ function buildCandidate(a: BuildArgs): Candidate {
   if (k < 27) for (let d = -2; d <= 2; d++) if (d !== 0 && k % 9 + d >= 0 && k % 9 + d <= 8 && counts[k + d] > 0) near = true
   setup.gone = near ? k : null
   const plan = evalPlans(setup, counts, a.akaAfter, { riichiNow: a.riichi, allowRiichiLater: a.allowRiichiLater, narrow: a.narrow })
+  let cand = candidateFor(a, plan)
+  if (TUNING.planByValue && plan.other) {
+    // The plan is chosen by the number the discard is graded on, with the far-hand
+    // correction and tegawari in it, not by the lookahead's raw figure.
+    const alt = candidateFor(a, plan.other)
+    if (alt.ev > cand.ev) cand = alt
+  }
+  setup.gone = null
+  return cand
+}
+
+/** A discard valued under one plan for the hand it leaves. */
+function candidateFor(a: BuildArgs, plan: PlanEval): Candidate {
+  const { setup, counts } = a
+  const { view, threats, draws } = setup
+  const k = kindOf(a.tile)
   const node = plan.node
   const committed = a.riichi || a.locked
   let winProb = node.f[draws]
@@ -631,8 +666,9 @@ function buildCandidate(a: BuildArgs): Candidate {
     stick = teg.st[draws]
     futureRisk = teg.rk[draws]
   }
+  let keep = 1
   if (a.stepsBack > 0) {
-    const keep = STEP_BACK_DISCOUNT[Math.min(8, node.shanten)] ** a.stepsBack
+    keep = STEP_BACK_DISCOUNT[Math.min(8, node.shanten)] ** a.stepsBack
     winProb *= keep
     attack *= keep
     tenpaiAtDraw *= keep
@@ -644,8 +680,7 @@ function buildCandidate(a: BuildArgs): Candidate {
   // Keyed to the shanten of the position, not of this discard, so that going
   // back a shanten is never rewarded by it.
   const lift = farLift(setup, node.shanten - a.stepsBack)
-  winProb = Math.min(0.95, winProb * lift)
-  attack *= lift
+  ;({ winProb, attack } = lifted(node, draws, lift, winProb, attack, keep))
   const risk = riskOf(view, threats, k, isAka(a.tile))
 
   // Pushing on: every later discard is a tile I did not choose.
@@ -666,7 +701,6 @@ function buildCandidate(a: BuildArgs): Candidate {
   const avgValue = threats.reduce((s, t) => s + t.value, 0) / Math.max(1, threats.length)
   const reserveCost = committed ? 0 : threatSoon(view.turn) * (1 - existing) * reserve.danger * avgValue * TUNING.reserveWeight
 
-  setup.gone = null
   const canFold = !committed
   // The lookahead itself may have decided the hand is not worth carrying on with.
   const gaveUp = canFold && attack <= 0 && tenpaiAtDraw <= 0
@@ -697,6 +731,8 @@ function buildCandidate(a: BuildArgs): Candidate {
     stick,
     flex,
     flexTiles,
+    refined: a.tegawari,
+    stepsBack: a.stepsBack,
     reserve: reserveCost,
     reserveTile: reserve.tile,
     pushValue,
@@ -751,6 +787,18 @@ export function analyzeTurn(obs: Observation, opts: TurnOptions): TurnAnalysis {
     return s
   })
   const minShanten = Math.min(...shantens)
+  // How far each discard goes back. A hand may be counted more than one way
+  // (ordinary, 七対子 chiitoitsu, 国士無双 kokushi); a discard that keeps the
+  // ordinary hand as close as it can be has not gone back just because one
+  // of the other counts was lower.
+  const stds = tiles.map((t) => {
+    counts[kindOf(t)]--
+    const s = shantenStandard(counts, view.meldCount)
+    counts[kindOf(t)]++
+    return s
+  })
+  const minStd = Math.min(...stds)
+  const steps = shantens.map((s, i) => (TUNING.formSteps ? Math.min(s - minShanten, stds[i] - minStd) : s - minShanten))
   const riichiKinds = new Set(opts.riichiDiscards.map(kindOf))
   const canRiichiLater = view.menzen && obs.scores[view.me] >= 1000
 
@@ -761,10 +809,10 @@ export function analyzeTurn(obs: Observation, opts: TurnOptions): TurnAnalysis {
     const akaAfter = view.akaInHand - (isAka(tile) ? 1 : 0)
     // A discard that goes back a shanten is first scored on a narrow tree, which
     // flatters it a little; if that makes it a contender it is scored in full.
-    const back = shantens[i] > minShanten
+    const back = steps[i] > 0
     const narrow = back && !refine
     const tegawari = refine && !back
-    const base = { setup, counts: kept, tile, narrow, akaAfter, locked, allowRiichiLater: canRiichiLater, tegawari, stepsBack: shantens[i] - minShanten }
+    const base = { setup, counts: kept, tile, narrow, akaAfter, locked, allowRiichiLater: canRiichiLater, tegawari, stepsBack: steps[i] }
     if (riichiKinds.has(k)) return [buildCandidate({ ...base, riichi: true }), buildCandidate({ ...base, riichi: false })]
     return [buildCandidate({ ...base, riichi: false })]
   }
@@ -772,7 +820,7 @@ export function analyzeTurn(obs: Observation, opts: TurnOptions): TurnAnalysis {
   let cands: Candidate[] = tiles.flatMap((tile, i) => build(tile, i, false))
   const ranked = [...cands].sort((a, b) => b.ev - a.ev)
   const contenders = new Set([
-    ...ranked.filter((c) => c.shanten === minShanten).slice(0, 5).map((c) => c.tile),
+    ...ranked.filter((c) => (TUNING.formSteps ? c.stepsBack === 0 : c.shanten === minShanten)).slice(0, TUNING.refineAll ? 14 : 5).map((c) => c.tile),
     ...ranked.slice(0, 4).map((c) => c.tile),
   ])
   // The full tree goes in a fresh cache so nodes from the narrow pass are not reused.
@@ -1036,12 +1084,18 @@ function buildStay(setup: EvalSetup, counts: number[], aka: number, allowRiichiL
 }
 
 function stayAs(setup: EvalSetup, counts: number[], aka: number, allowRiichiLater: boolean, riichiNext: boolean): Candidate {
-  const { view, threats, draws } = setup
   const plan = evalPlans(setup, counts, aka, { riichiNow: riichiNext, allowRiichiLater, narrow: false })
+  const first = stayFor(setup, counts, plan, riichiNext)
+  if (!TUNING.planByValue || !plan.other) return first
+  const alt = stayFor(setup, counts, plan.other, riichiNext)
+  return alt.ev > first.ev ? alt : first
+}
+
+function stayFor(setup: EvalSetup, counts: number[], plan: PlanEval, riichiNext: boolean): Candidate {
+  const { view, threats, draws } = setup
   const node = plan.node
   const lift = farLift(setup, node.shanten)
-  const winProb = Math.min(0.95, node.f[draws] * lift)
-  const attack = node.h[draws] * lift
+  const { winProb, attack } = lifted(node, draws, lift, node.f[draws], node.h[draws])
   const tenpaiAtDraw = node.tp[draws]
   const curve = opponentCurve(view, threats, draws, riichiNext)
   const locked = view.obs.riichi[view.me] > 0 || riichiNext
@@ -1078,6 +1132,8 @@ function stayAs(setup: EvalSetup, counts: number[], aka: number, allowRiichiLate
     stick: node.st[draws],
     flex: 0,
     flexTiles: 0,
+    refined: false,
+    stepsBack: 0,
     reserve: 0,
     reserveTile: null,
     pushValue,

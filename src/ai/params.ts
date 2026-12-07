@@ -280,6 +280,43 @@ export const TUNING = {
    * hand its noten payment too. 0: a flat TENPAI_AT_DRAW_VALUE for being tenpai.
    */
   notenPay: 1,
+  /**
+   * 1: every discard that keeps the hand as close to tenpai as it can be gets
+   * the full analysis (手変わり tegawari included). 0: only the five that led
+   * after the first pass, which let two discards that are the same in every
+   * way (two guest winds) come out 150 points apart when the cut fell between
+   * them. Measured -12 +/- 15 points a hand over 3,080 hands, 97% of them
+   * unchanged, for about 40% more time a decision: on, as a correction.
+   */
+  refineAll: 1,
+  /**
+   * 1: the far-hand correction is not applied to the 国士無双 kokushi part of a
+   * forecast. That correction stands for draws that widen a hand, and kokushi
+   * cannot be widened: it needs its thirteen kinds and nothing else helps.
+   * Source: scripts/rollout.ts, eight kinds and a pair at the first draw played
+   * out 20,000 times: the yakuman came in 1.20% of the time, the tree alone
+   * forecast 1.03%, and with the correction on top 2.47%.
+   */
+  plainKokushi: 1,
+  /**
+   * 1: a discard only "goes back" (and is discounted for it) if it goes back
+   * as the kind of hand it is played for. 0: it is measured against the
+   * lowest count of any kind, so with eight kinds for kokushi (4 away) and an
+   * ordinary hand 5 away, every ordinary discard was treated as a step back
+   * and its winnings halved. Source: the same rollout, where the ordinary hand
+   * won 5.75% of the time against a forecast of 2.1% (5.2% with this on).
+   * Both knobs together: 0 +/- 24 points a hand over 3,080 paired hands.
+   */
+  formSteps: 1,
+  /**
+   * 1: when a closed hand could also be finished by calling, the plan is
+   * chosen by the value the discard is graded on. 0: by the lookahead's raw
+   * figure, before the far-hand correction and tegawari, so two discards of
+   * the same kind could land on different plans and come out hundreds of
+   * points apart. Measured +41 +/- 27 points a hand over 3,080 hands, for
+   * about 15% more time a decision.
+   */
+  planByValue: 1,
   /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
   placement: 1,
   /**
