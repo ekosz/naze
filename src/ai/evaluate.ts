@@ -534,6 +534,25 @@ function reserveOf(threats: Threat[], counts: number[], melds: number, s: number
  * unsafe discards with 0, 1 and 2 genbutsu in hand, the figures nisi measured.
  * It is also why the safest tile goes first: a danger put off is often avoided.
  */
+/**
+ * What folding is worth from here: the tiles it will take, and the tsumo and
+ * noten payments of a hand that runs its course. A fold that has to throw
+ * live tiles may deal in, and then the later payments are not made; without
+ * that, throwing a live tile now (which is given the same credit) looks
+ * better than throwing it later.
+ */
+function foldValueOf(view: View, threats: Threat[], curve: OpponentCurve, costs: number[], draws: number): number {
+  const worst = Math.max(1, threats.reduce((m, t) => Math.max(m, t.value), 0))
+  const needed = Math.min(costs.length, 4, draws)
+  let dealIn = 0
+  let weight = 0.7
+  for (let i = 0; i < needed; i++) {
+    dealIn += Math.min(1, costs[i] / worst) * weight
+    weight *= 0.5
+  }
+  return foldCost(costs, draws) - (1 - Math.min(1, dealIn)) * (foldTsumoLoss(curve, draws) + foldNotenLoss(view, curve))
+}
+
 function foldCost(costs: number[], draws: number): number {
   const needed = Math.min(costs.length, 4, draws)
   let value = 0
@@ -637,7 +656,7 @@ function buildCandidate(a: BuildArgs): Candidate {
   for (let j = 0; j < 34; j++) for (let c = 0; c < counts[j]; c++) hand.push(j)
   const costs = hand.map((j) => riskCost(view, threats, j)).sort((x, y) => x - y)
   const quietCurve = opponentCurve(view, threats, draws, false)
-  const foldValue = foldCost(costs, draws) - foldTsumoLoss(quietCurve, draws) - foldNotenLoss(view, quietCurve)
+  const foldValue = foldValueOf(view, threats, quietCurve, costs, draws)
 
   const reserve = reserveOf(threats, counts, setup.melds.length, node.shanten)
   const existing = threats.reduce((m, t) => Math.max(m, t.tenpai), 0)
@@ -1026,7 +1045,7 @@ function stayAs(setup: EvalSetup, counts: number[], aka: number, allowRiichiLate
   const hand: Kind[] = []
   for (let j = 0; j < 34; j++) for (let c = 0; c < counts[j]; c++) hand.push(j)
   const costs = hand.map((j) => riskCost(view, threats, j)).sort((x, y) => x - y)
-  const foldValue = foldCost(costs, draws) - foldTsumoLoss(curve, draws) - foldNotenLoss(view, curve)
+  const foldValue = foldValueOf(view, threats, curve, costs, draws)
   const folding = !locked && ((attack <= 0 && tenpaiAtDraw <= 0) || foldValue > pushValue)
   const ev = folding ? foldValue : pushValue
   return {
