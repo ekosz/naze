@@ -240,6 +240,13 @@ function Situation({ game }: { game: Game }): ReactNode {
           · <TermLink id="jun" text={`${info.view.turn} 巡目`} /> (turn {info.view.turn}) · {round.wall.length} tiles left
         </span>
       </p>
+      {info.view.stakes.active && (
+        <p className="muted">
+          You are {['1st', '2nd', '3rd', '4th'][info.view.stakes.place - 1]}
+          {info.view.stakes.gapUp !== null && <>, {pts(info.view.stakes.gapUp)} behind the player above</>}
+          {info.view.stakes.gapDown !== null && <>, {pts(info.view.stakes.gapDown)} ahead of the player below</>}. Points are being weighed by placement.
+        </p>
+      )}
       {threats.length > 0 && (
         <ul className="threats">
           {threats.map((t) => {

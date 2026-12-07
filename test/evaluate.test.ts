@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { analyzePosition } from '../src/api'
+import { TUNING } from '../src/ai/params'
+import { scenario } from '../src/ai/scenario'
+import { makeView } from '../src/ai/view'
+import { payment } from '../src/engine/yaku'
 import type { ScenarioSpec } from '../src/ai/scenario'
 
 /** Positions with an answer standard theory agrees on. The evaluator must not get these wrong. */
@@ -71,5 +75,50 @@ describe('evaluator', () => {
     const r = analyzePosition(spec)
     expect(r.candidates[0].plan).toBe('fold')
     expect(r.best).toBe('1z')
+  })
+
+  describe('placement', () => {
+    // South 4, not the dealer, third: 2,000 behind second, 9,000 ahead of fourth.
+    const spec: ScenarioSpec = { hand: '234m456p23478s55z9m', indicators: '9m', turn: 7, seat: 1, dealer: 3, kyoku: 7, scores: [14000, 23000, 25000, 38000] }
+    const stakes = (on: number) => {
+      TUNING.placement = on
+      try {
+        return makeView(scenario(spec).obs).stakes
+      } finally {
+        TUNING.placement = 0
+      }
+    }
+
+    it('is off outside a hanchan, in the East round, and when switched off', () => {
+      expect(stakes(0).active).toBe(false)
+      TUNING.placement = 1
+      try {
+        expect(makeView(scenario({ ...spec, kyoku: 2 }).obs).stakes.active).toBe(false)
+        expect(makeView(scenario({ ...spec, kyoku: undefined }).obs).stakes.active).toBe(false)
+      } finally {
+        TUNING.placement = 0
+      }
+      expect(stakes(0).win(payment(500, false, false), false, 0)).toBe(2000)
+      expect(stakes(0).lose(0, 5200)).toBe(5200)
+    })
+
+    it('values a win by whether it changes the final order', () => {
+      const s = stakes(1)
+      expect(s.active).toBe(true)
+      expect(s.place).toBe(3)
+      // 1,000 does not reach second place; 2,000 does (from second it is a 4,000 swing, from anyone a tie broken by seat or a pass).
+      const small = s.win(payment(250, false, false), false, 0)
+      const enough = s.win(payment(500, false, false), false, 0)
+      expect(enough).toBeGreaterThan(small + 4000)
+      // Beyond second place more points add nothing until first is in reach.
+      expect(s.win(payment(1000, false, false), false, 0)).toBeCloseTo(enough, 0)
+    })
+
+    it('charges most for dealing in to the player who would pass me', () => {
+      const s = stakes(1)
+      // 5,200 to fourth place (9,000 behind) is a 10,400 swing and drops me to last.
+      expect(s.lose(0, 5200)).toBeGreaterThan(s.lose(2, 5200) + 5000)
+      expect(s.lose(0, 2000)).toBeLessThan(s.lose(0, 5200))
+    })
   })
 })

@@ -22,6 +22,7 @@ import { shanten, shantenStandard } from '../engine/shanten'
 import { type Kind, isHonor, isYaochuu } from '../engine/tiles'
 import { type Meld, type WinResult, type YakuId, basePoints, decompose, evaluateWin, payment } from '../engine/yaku'
 import { CALL_FACTOR, FOLD_WHEN_THREATENED, RIICHI_BONUS_HAN, RON_FACTOR, RON_TILE_BIAS, TUNING } from './params'
+import type { Stakes } from './stakes'
 
 /** riichi: closed, will riichi when tenpai. dama: closed, stays silent. open: will call. */
 export type Mode = 'riichi' | 'dama' | 'open'
@@ -85,10 +86,18 @@ export interface OffenseCtx {
   /** sigma and pushCost as they are once I am in riichi and the others are folding. */
   riichiSigma: number[]
   riichiPushCost: number[]
+  /** Chance that the tile behind pushCost / baseCost / riichiPushCost deals in at all. */
+  pushProb: number[]
+  baseProb: number
+  riichiPushProb: number[]
   /** Riichi is being declared with this discard: the hand cannot fold. */
   committed: boolean
   /** Points for being tenpai at an exhaustive draw. */
   tenpaiValue: number
+  /** What a riichi stick is worth. */
+  stick: number
+  /** What points are worth given the score situation. */
+  stakes: Stakes
   bakaze: Kind
   jikaze: Kind
   isDealer: boolean
@@ -135,6 +144,14 @@ function stayCost(ctx: OffenseCtx, t: number, s: number): number {
   const total = ctx.pushCost[i] ?? 0
   const fresh = Math.max(0, total - ctx.baseCost)
   return 0.6 * (ctx.baseCost + fresh * (1 - FOLD_WHEN_THREATENED[Math.min(2, s)]))
+}
+
+/** Chance that the discard behind stayCost does not deal in. */
+function stayLive(ctx: OffenseCtx, t: number, s: number): number {
+  if (!TUNING.dealEnds) return 1
+  const i = ctx.draws - t
+  const fresh = Math.max(0, (ctx.pushProb[i] ?? 0) - ctx.baseProb)
+  return 1 - 0.6 * (ctx.baseProb + fresh * (1 - FOLD_WHEN_THREATENED[Math.min(2, s)]))
 }
 
 const effLive = (ctx: OffenseCtx, counts: number[], k: Kind): number =>
@@ -204,8 +221,16 @@ function scoreWin(ctx: OffenseCtx, counts: number[], k: Kind, tsumo: boolean): {
     }
   }
   if (!result) return { points: 0, result: null }
+  const bonus = ctx.mode === 'riichi' && result.yakuman === 0
+  if (ctx.stakes.active) {
+    // Near the end of a hanchan a win is worth what it does to the placement,
+    // so the plain win and the one with the extra han are valued separately.
+    const worth = (b: number): number => ctx.stakes.win(payment(b, ctx.isDealer, tsumo, ctx.honba), tsumo, ctx.pot)
+    const plain = worth(result.base)
+    return { points: bonus ? (1 - RIICHI_BONUS_HAN) * plain + RIICHI_BONUS_HAN * worth(basePoints(result.han + 1, result.fu, 0)) : plain, result }
+  }
   let base = result.base
-  if (ctx.mode === 'riichi' && result.yakuman === 0) {
+  if (bonus) {
     // 裏ドラ uradora and 一発 ippatsu: sometimes one more han.
     base = (1 - RIICHI_BONUS_HAN) * base + RIICHI_BONUS_HAN * basePoints(result.han + 1, result.fu, 0)
   }
@@ -301,23 +326,26 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
     const sigma = ctx.sigma[i] ?? 1
     const sigmaA = riichi ? (ctx.riichiSigma[i] ?? 1) : sigma
     const costA = riichi ? (ctx.riichiPushCost[i] ?? 0) : (ctx.pushCost[i] ?? 0)
+    // After failing to win, the tile thrown may deal in, and that ends the hand.
+    const liveA = TUNING.dealEnds ? 1 - (riichi ? (ctx.riichiPushProb[i] ?? 0) : (ctx.pushProb[i] ?? 0)) : 1
+    const liveB = TUNING.dealEnds ? 1 - ctx.baseProb : 1
     const stepA = {
-      f: sigmaA * (p + (1 - p) * a.f),
-      h: sigmaA * (pv + (1 - p) * a.h),
-      tp: sigmaA * (1 - p) * a.tp,
-      rk: sigmaA * (1 - p) * (costA + a.rk),
+      f: sigmaA * (p + (1 - p) * liveA * a.f),
+      h: sigmaA * (pv + (1 - p) * liveA * a.h),
+      tp: sigmaA * (1 - p) * liveA * a.tp,
+      rk: sigmaA * (1 - p) * (costA + liveA * a.rk),
     }
     const calm = sigma * (1 - (ctx.threat[i] ?? 0))
     const stepB = {
-      f: calm * (pB + (1 - pB) * b.f),
-      h: calm * (pvB + (1 - pB) * b.h),
-      tp: calm * (1 - pB) * b.tp,
-      rk: calm * (1 - pB) * (ctx.baseCost + b.rk),
+      f: calm * (pB + (1 - pB) * liveB * b.f),
+      h: calm * (pvB + (1 - pB) * liveB * b.h),
+      tp: calm * (1 - pB) * liveB * b.tp,
+      rk: calm * (1 - pB) * (ctx.baseCost + liveB * b.rk),
     }
     Object.assign(a, stepA)
     Object.assign(b, stepB)
     // A riichi costs 1,000 that only a win brings back.
-    const stick = riichi ? 1000 * (1 - a.f) : 0
+    const stick = riichi ? ctx.stick * (1 - a.f) : 0
     const netA = a.h + a.tp * ctx.tenpaiValue - a.rk - stick
     // Once riichi is declared with this discard there is no B.
     const netB = ctx.committed ? -Infinity : b.h + b.tp * ctx.tenpaiValue - b.rk
@@ -495,8 +523,7 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
       let h = (1 - qTotal) * node.h[t - 1]
       let tp = (1 - qTotal) * node.tp[t - 1]
       let st = (1 - qTotal) * node.st[t - 1]
-      // Staying in the hand means throwing a tile this turn too.
-      let rk = stayCost(ctx, t, s) + (1 - qTotal) * node.rk[t - 1]
+      let rk = (1 - qTotal) * node.rk[t - 1]
       for (const kid of kids) {
         f += kid.q * kid.child.f[t - 1]
         h += kid.q * kid.child.h[t - 1]
@@ -504,6 +531,14 @@ export function evalNode(ctx: OffenseCtx, counts: number[], depth: number): Node
         st += kid.q * kid.child.st[t - 1]
         rk += kid.q * kid.child.rk[t - 1]
       }
+      // Staying in the hand means throwing a tile this turn too: it costs
+      // points, and if it deals in there is no continuation.
+      const live = stayLive(ctx, t, s)
+      f *= live
+      h *= live
+      tp *= live
+      st *= live
+      rk = stayCost(ctx, t, s) + live * rk
       if (!ctx.committed && sg * (h + tp * ctx.tenpaiValue - rk - st) < 0) {
         // Not worth carrying on from here: fold.
         node.f[t] = node.h[t] = node.tp[t] = node.st[t] = node.rk[t] = 0
@@ -646,12 +681,19 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
   out.tp[0] = node.tp[0]
   for (let t = 1; t <= T; t++) {
     const sg = survive(ctx, t, s)
-    // What the ordinary branches contribute, recovered from the node's own curves.
-    let f = node.f[t] / sg - (1 - node.q) * node.f[t - 1] + stay * out.f[t - 1]
-    let h = node.h[t] / sg - (1 - node.q) * node.h[t - 1] + stay * out.h[t - 1]
-    let tp = node.tp[t] / sg - (1 - node.q) * node.tp[t - 1] + stay * out.tp[t - 1]
-    let st = node.st[t] / sg - (1 - node.q) * node.st[t - 1] + stay * out.st[t - 1]
-    let rk = node.rk[t] / sg - (1 - node.q) * node.rk[t - 1] + stay * out.rk[t - 1]
+    // The node's curves are sg * live * (branches + stay) for a hand that is
+    // not tenpai, with this turn's discard cost added to the deal-ins. Undo
+    // that to recover what the ordinary branches contribute.
+    const live = s > 0 ? stayLive(ctx, t, s) : 1
+    const cost = s > 0 ? stayCost(ctx, t, s) : 0
+    const k = sg * live
+    let f = node.f[t] / k - (1 - node.q) * node.f[t - 1] + stay * out.f[t - 1]
+    let h = node.h[t] / k - (1 - node.q) * node.h[t - 1] + stay * out.h[t - 1]
+    let tp = node.tp[t] / k - (1 - node.q) * node.tp[t - 1] + stay * out.tp[t - 1]
+    let st = node.st[t] / k - (1 - node.q) * node.st[t - 1] + stay * out.st[t - 1]
+    // A node that folded at this point has no deal-ins to recover.
+    const folded = node.f[t] === 0 && node.rk[t] === 0
+    let rk = (folded ? 0 : (node.rk[t] / sg - cost) / live) - (1 - node.q) * node.rk[t - 1] + stay * out.rk[t - 1]
     for (const a of alts) {
       f += a.q * a.child.f[t - 1]
       h += a.q * a.child.h[t - 1]
@@ -659,11 +701,11 @@ export function withTegawari(ctx: OffenseCtx, counts: number[], node: Node, alt:
       st += a.q * a.child.st[t - 1]
       rk += a.q * a.child.rk[t - 1]
     }
-    out.f[t] = sg * Math.max(0, f)
-    out.h[t] = sg * Math.max(0, h)
-    out.tp[t] = sg * Math.max(0, tp)
-    out.st[t] = sg * Math.max(0, st)
-    out.rk[t] = sg * Math.max(0, rk)
+    out.f[t] = k * Math.max(0, f)
+    out.h[t] = k * Math.max(0, h)
+    out.tp[t] = k * Math.max(0, tp)
+    out.st[t] = k * Math.max(0, st)
+    out.rk[t] = sg * (cost + live * Math.max(0, rk))
   }
   return out
 }

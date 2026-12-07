@@ -32,7 +32,15 @@ export const bakazeOf = (m: MatchState): Kind => (m.kyoku < 4 ? EAST : SOUTH)
 
 /** Options for the next hand of the match. */
 export function roundOptions(m: MatchState, seed: number): RoundOptions {
-  return { seed, dealer: dealerOf(m), bakaze: bakazeOf(m), honba: m.honba, kyoutaku: m.kyoutaku, scores: [...m.scores] }
+  return {
+    seed,
+    dealer: dealerOf(m),
+    bakaze: bakazeOf(m),
+    honba: m.honba,
+    kyoutaku: m.kyoutaku,
+    scores: [...m.scores],
+    match: { kyoku: m.kyoku, firstDealer: m.firstDealer },
+  }
 }
 
 /** Carry a finished hand into the match. */

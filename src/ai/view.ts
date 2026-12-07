@@ -7,6 +7,7 @@
 import type { Observation } from '../engine/game'
 import { type Kind, type TileId, EAST, countsOfTiles, doraOf, isAka, kindOf } from '../engine/tiles'
 import type { Meld } from '../engine/yaku'
+import { type Stakes, makeStakes } from './stakes'
 
 export interface View {
   obs: Observation
@@ -37,6 +38,8 @@ export interface View {
   drawsLeft: number
   /** Kinds I have discarded (for フリテン furiten). */
   myDiscardKinds: Set<Kind>
+  /** What points are worth given the score situation. */
+  stakes: Stakes
 }
 
 export function makeView(obs: Observation): View {
@@ -74,6 +77,7 @@ export function makeView(obs: Observation): View {
     turn: obs.discards[me].length + 1,
     drawsLeft: Math.floor(obs.wallRemaining / 4),
     myDiscardKinds: new Set(obs.discards[me].map((d) => kindOf(d.tile))),
+    stakes: makeStakes(obs),
   }
 }
 

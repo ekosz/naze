@@ -215,6 +215,20 @@ function contrast(a: TurnAnalysis, b: Candidate, c: Candidate): Point[] {
   }
 
   out.sort((x, y) => y.weight - x.weight)
+  const st = a.view.stakes
+  if (st.active && out.length > 0) {
+    // Near the end of a hanchan the amounts above are not plain points.
+    const kyoku = a.view.obs.match!.kyoku
+    const where = `${kyoku < 4 ? '東' : '南'}${(kyoku % 4) + 1}局`
+    const ord = ['1st', '2nd', '3rd', '4th'][st.place - 1]
+    const up = st.gapUp === null ? '' : `, ${pts(st.gapUp)} behind the player above`
+    const down = st.gapDown === null ? '' : `${st.gapUp === null ? ',' : ' and'} ${pts(st.gapDown)} ahead of the player below`
+    out.splice(Math.min(2, out.length), 0, {
+      title: 'The score',
+      text: `${where}: you are ${ord}${up}${down}. This late the figures above weigh points by what they do to the final order${kyoku === 7 ? ' ({{oorasu}})' : ''}: an amount that changes your place counts for much more than one that does not, and a deal-in to the player just behind you costs more than the same deal-in to anyone else.`,
+      weight: 0,
+    })
+  }
   if (out.length === 0) {
     out.push({
       title: 'Close call',

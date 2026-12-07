@@ -109,6 +109,16 @@ export interface RoundOptions {
   scores?: number[]
   /** Fixed wall for tests: 136 tiles, drawn from the end. */
   wall?: TileId[]
+  /** Where this hand sits in a 半荘 hanchan, when it is part of one. */
+  match?: MatchContext
+}
+
+/** What a player knows about the match a hand belongs to. */
+export interface MatchContext {
+  /** 0-7: East 1 ... South 4. */
+  kyoku: number
+  /** Seat that was dealer in East 1 (it also wins ties in the final ranking). */
+  firstDealer: number
 }
 
 /** What one seat is allowed to know. This is the only input the AI gets. */
@@ -134,6 +144,8 @@ export interface Observation {
   riichiFuriten: boolean
   ippatsu: boolean
   kuikae: Kind[]
+  /** Set when the hand is part of a hanchan. */
+  match: MatchContext | null
 }
 
 export class Round {
@@ -164,8 +176,11 @@ export class Round {
   result: RoundResult | null = null
   readonly seed: number
 
+  readonly match: MatchContext | null
+
   constructor(opts: RoundOptions) {
     this.seed = opts.seed
+    this.match = opts.match ?? null
     const rng = new Rng(opts.seed)
     this.dealer = opts.dealer ?? rng.int(4)
     this.bakaze = opts.bakaze ?? EAST
@@ -344,6 +359,7 @@ export class Round {
       riichiFuriten: p.riichiFuriten,
       ippatsu: p.ippatsu,
       kuikae: seat === this.turn ? [...this.kuikae] : [],
+      match: this.match,
     }
   }
 

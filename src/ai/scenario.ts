@@ -28,6 +28,8 @@ export interface ScenarioSpec {
   turn?: number
   scores?: number[]
   wallRemaining?: number
+  /** Part of a hanchan: 0-7 for East 1 ... South 4 (the dealer of East 1 is taken from `dealer`). */
+  kyoku?: number
 }
 
 function parseMeld(s: string, used: Set<TileId>, from: number): Meld {
@@ -118,7 +120,7 @@ export function scenario(spec: ScenarioSpec): { obs: Observation; opts: TurnOpti
     riichiIndex,
     scores: (spec.scores ?? [25000, 25000, 25000, 25000]).map((sc, i) => sc - (riichi[i] ? 1000 : 0)),
     dealer,
-    bakaze: spec.bakaze ?? EAST,
+    bakaze: spec.bakaze ?? (spec.kyoku !== undefined && spec.kyoku >= 4 ? EAST + 1 : EAST),
     honba: 0,
     kyoutaku: riichi.filter((r) => r > 0).length,
     doraIndicators,
@@ -129,6 +131,7 @@ export function scenario(spec: ScenarioSpec): { obs: Observation; opts: TurnOpti
     riichiFuriten: false,
     ippatsu: false,
     kuikae: [],
+    match: spec.kyoku === undefined ? null : { kyoku: spec.kyoku, firstDealer: (dealer - (spec.kyoku % 4) + 4) % 4 },
   }
   const menzen = melds[seat].every((m) => m.type === 'ankan')
   const counts = countsOfTiles(hand)

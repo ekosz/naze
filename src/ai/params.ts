@@ -252,4 +252,31 @@ export const TUNING = {
   reserveWeight: 1,
   /** Multiplier on how readily a hand that is not tenpai folds to a new threat. */
   foldWeight: 1,
+  /** 1: the tile being discarded counts towards furiten of the hand it leaves. */
+  furiten: 0,
+  /** 1: 本場 honba is added to what an opponent's win costs. */
+  honba: 0,
+  /** 1: in the lookahead a deal-in ends the hand, instead of only costing points. */
+  dealEnds: 0,
+  /** 1: the step-back discount applies to winnings only, not to sticks and deal-ins. */
+  stepCosts: 0,
+  /** How far points are replaced by placement in the South round: 0 not at all, 1 the full schedule. */
+  placement: 0,
+  /** Score gap, per square root of hands left, at which being ahead is about 73% to stay ahead. */
+  placementTau: 4500,
+  /**
+   * The same in the last hand, where the order only changes without me if
+   * two other players exchange points: a much narrower band.
+   */
+  placementLastTau: 1300,
 }
+
+/**
+ * How much of the value of a hand is placement rather than points, by kyoku
+ * (East 1 ... South 4). In the East round the scores have a whole round to
+ * move, so a point is a point; by South 4 only the final order counts.
+ */
+export const PLACEMENT_WEIGHT = [0, 0, 0, 0, 0.25, 0.5, 0.75, 1]
+/** What one place in the final order is worth, in points. Sets the exchange rate between the two. */
+export const PLACE_VALUE = 10000
+
