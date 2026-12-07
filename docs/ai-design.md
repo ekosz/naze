@@ -41,7 +41,7 @@ EV = - deal-in now
 |---|---|---|
 | deal-in now | per opponent: P(tenpai) x P(this tile completes a wait) x what their hand costs | `danger.ts` |
 | points won | win probability x points, from the lookahead | `offense.ts` |
-| tenpai at the draw | chance of being tenpai when the wall runs out x 2,400 | `offense.ts` |
+| the draw | 流局 ryuukyoku pays 3,000 from the noten players to the tenpai ones: what I receive if tenpai and pay if not, for the number of opponents expected to be tenpai. A folded hand pays too | `evaluate.ts` |
 | deal-ins while pushing | the cost of every later discard, inside the lookahead, turn by turn | `offense.ts` |
 | riichi stick | 1,000 whenever a riichi does not win | `offense.ts` |
 | opponents' tsumo | my share of their self-draws, for as long as the hand lasts | `evaluate.ts` |
@@ -200,6 +200,54 @@ end in a draw against 16% in real play, which rewards riichi-and-wait more than 
 `pnpm arena` is the same match one hand at a time, for finer statistics (riichi rate, call rate,
 tenpai at the draw). One hand swings thousands of points: fewer than about 2,000 hands, or a few
 hundred hanchan, cannot tell two versions apart.
+
+## How a change is judged
+
+Three tools, in the order they are used.
+
+**Forecast against outcome** (`scripts/predict-parallel.sh`). For every discard the evaluator
+chooses it records what it forecast (chance to win, chance this tile deals in, points for the
+hand) and what happened. No second version is needed, and it says where the model is off and in
+which direction. It found that a fold from turn 15 was forecast to lose 451 points and lost 1,264
+(the noten payment was not counted), and that hands two or more from tenpai win 1.4 to 2.4 times
+as often as forecast while tenpai and 1-shanten hands are forecast correctly.
+
+**Calibration of the inputs** (`pnpm calibrate`, `scripts/values.ts`): the danger model's chance
+that a tile deals in, the chance an opponent is tenpai and the cost of a deal-in, each against the
+computer players' real hands and the published tables.
+
+**Paired comparison** (`scripts/ab-parallel.sh`). Two versions play the same deals against the
+same opponents, whose random slips are keyed to the situation and not to a shared stream, so the
+versions differ only where they choose differently. On 3,080 hands the standard error is about 40
+points a hand; whole hanchan need thousands of pairs to see 0.02 of a place, so anything that
+only matters late is measured on replayed endings (`--late`).
+
+A change goes in behind a knob in `TUNING`, default off, and is switched on when it is right in
+principle and not worse, or better by about two standard errors.
+
+| Change | Measured | Decision |
+|---|---|---|
+| The tile being discarded counts towards furiten | +14 +/- 47 points a hand | on (a correction) |
+| 本場 honba added to what an opponent's win costs | no difference | on (a correction) |
+| A silent tenpai at its real value in the lookahead | +26 +/- 26 | on |
+| Placement from South 3 | -0.041 +/- 0.015 places over the last two hands | on |
+| Placement from South 2 as well | -0.010 +/- 0.009 | off |
+| Real noten payments at the draw | +43 +/- 37, +47 +/- 37 | on |
+| A deal-in ends the hand inside the lookahead | -34 +/- 67 | off |
+| Step-back discount on winnings only | -18 +/- 30 | off |
+| No call margin | -6 +/- 41, calls rise from 32% to 50% of hands | off |
+| Fold weight 0.6; reserve term off | -13 +/- 30; -2 +/- 42 | unchanged |
+
+**The opponents were part of the problem.** Lowering every deal-in cost to 0.85, 0.7 and 0.55 of
+its value measured better each time (+117 +/- 40 at 0.85). The reason was not the evaluator: the
+computer players declared riichi on nearly every tenpai, so a closed opponent who had not declared
+was tenpai 0% of the time until turn 12, where the published figure the evaluator uses is 13%. It
+was guarding against something that table never did. The computer players now stay silent the way
+people do (a hand that is big enough already, a bad wait, late in the hand): 19% of their wins are
+silent, from 1%, and their riichi rate fell from 27% to 21%. Against them the same test of a 0.7
+weight gives +68 +/- 50, and of halving the silent-tenpai chance +48 +/- 45, neither clear, so both
+stay at the published values. A silent opponent here is still tenpai about half as often as at a
+top table, so some of that gap is left.
 
 ## Known limits
 

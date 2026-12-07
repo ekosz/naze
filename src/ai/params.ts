@@ -262,7 +262,10 @@ export const TUNING = {
   stepCosts: 0,
   /** 1: a closed hand that reaches tenpai may stay silent at its real value (ron included when it has a yaku). */
   damaLeaf: 1,
-  /** 1: lift the win forecast of hands two or more away from tenpai by FAR_HAND_WIN. */
+  /**
+   * 1: lift the win forecast of hands two or more away from tenpai by FAR_HAND_WIN.
+   * 2: the same, but a call is judged with the correction of the hand before it.
+   */
   farHand: 0,
   /**
    * Multiplier on the chance that a closed opponent who has not declared

@@ -269,6 +269,8 @@ interface EvalSetup {
   yakuhai: boolean[]
   /** The kind being discarded by the candidate under evaluation, when it could matter for furiten. */
   gone?: Kind | null
+  /** The far-hand correction to use for every hand of this setup, when it is fixed from outside. */
+  lift?: number
 }
 
 function yakuhaiKinds(view: View): boolean[] {
@@ -456,6 +458,7 @@ function pushTsumoLoss(curve: OpponentCurve, draws: number, winProb: number, dea
 
 /** The measured correction to a far hand's win forecast (1 when it has none). */
 function farLift(setup: EvalSetup, shantenNow: number): number {
+  if (setup.lift !== undefined) return setup.lift
   if (!TUNING.farHand || shantenNow < 2) return 1
   const open = setup.melds.some((m) => m.type !== 'ankan') ? 1 : 0
   const turn = setup.view.turn
@@ -899,6 +902,7 @@ export function analyzeCall(obs: Observation, call: CallOptions): CallAnalysis {
   const choices: CallChoice[] = []
   const canRiichiLater = view.menzen && obs.scores[view.me] >= 1000
 
+  let passLift: number | undefined
   // Pass: keep these 13 tiles. The offered tile is about to become visible.
   const liveAfter = view.live.slice()
   const passView: View = { ...view, live: liveAfter }
@@ -906,6 +910,9 @@ export function analyzeCall(obs: Observation, call: CallOptions): CallAnalysis {
     const setup: EvalSetup = { view: passView, threats, root: view.counts, melds: view.melds, draws: view.drawsLeft, caches: new Map(), yakuhai: yakuhaiKinds(view) }
     const stay = buildStay(setup, view.counts.slice(), view.akaInHand, canRiichiLater)
     choices.push(choiceOf('pass', [], null, stay))
+    // farHand=2: a call is judged with the correction of the hand as it is
+    // now, so the correction never decides between calling and passing.
+    if (TUNING.farHand === 2) passLift = farLift(setup, stay.shanten)
   }
 
   const addCall = (action: 'pon' | 'chii', pair: [TileId, TileId]): void => {
@@ -921,7 +928,7 @@ export function analyzeCall(obs: Observation, call: CallOptions): CallAnalysis {
       if (b === called - 1 && (called % 9) - 3 >= 0) banned.push(called - 3)
     }
     const akaTotal = view.akaInHand + (isAka(call.tile) ? 1 : 0)
-    const setup: EvalSetup = { view: passView, threats, root, melds, draws: view.drawsLeft, caches: new Map(), yakuhai: yakuhaiKinds(view) }
+    const setup: EvalSetup = { view: passView, threats, root, melds, draws: view.drawsLeft, caches: new Map(), yakuhai: yakuhaiKinds(view), lift: passLift }
     const seen = new Set<string>()
     const cands: Candidate[] = []
     const shs: { tile: TileId; s: number }[] = []
