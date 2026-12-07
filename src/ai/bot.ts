@@ -1,7 +1,8 @@
 /**
  * The three computer players. They are meant to play like decent club
  * players, not like the evaluator: fast one-step tile efficiency, a few
- * value habits (keep dora, pon yakuhai), riichi when tenpai, and folding
+ * value habits (keep dora, pon yakuhai), riichi on most tenpai hands and
+ * silence on some (a hand that is big enough, a bad wait, late), and folding
  * against an attack when their own hand is far away. Each has a style and
  * makes the occasional loose play, so the table does not feel scripted.
  */

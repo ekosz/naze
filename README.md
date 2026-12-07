@@ -58,8 +58,8 @@ EV = - deal-in now
 
 The numbers behind the models (deal-in rate by tile class, how often an open hand is tenpai, what a
 riichi costs and how often it wins) are published statistics from Tenhou 鳳凰卓 games. Played
-against the three computer players over 560 hanchan, the evaluator's own choices finish 2.32 on
-average (2.50 is break-even) and come last 17% of the time.
+against the three computer players over 1,008 hanchan, the evaluator's own choices finish 2.24 on
+average (2.50 is break-even), first 34% of the time and last 18%.
 [docs/ai-design.md](docs/ai-design.md) has the design, the sources, how well the models match, and
 what the evaluator still gets wrong.
 

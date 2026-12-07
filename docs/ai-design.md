@@ -181,21 +181,25 @@ The real test is play. `scripts/hanchan-parallel.sh` puts the evaluator's first 
 against the three computer players for whole 半荘 hanchan (East 1 to South 4, scores carried, the
 seat rotating through the four starting positions) and reports where it finishes:
 
-| 560 hanchan, 5,940 hands | Average place | 1st | 2nd | 3rd | 4th | Average final score |
+| 1,008 hanchan, 10,724 hands | Average place | 1st | 2nd | 3rd | 4th | Average final score |
 |---|---|---|---|---|---|---|
-| Evaluator | 2.32 | 28.6% | 28.2% | 26.3% | 17.0% | 27,430 |
-| Computer player 1 | 2.55 | 23.0% | 25.0% | 26.3% | 25.7% | 24,155 |
-| Computer player 2 | 2.52 | 25.5% | 24.5% | 22.9% | 27.1% | 24,777 |
-| Computer player 3 | 2.62 | 22.9% | 22.3% | 24.6% | 30.2% | 23,440 |
+| Evaluator | 2.24 | 33.8% | 26.8% | 21.2% | 18.2% | 27,945 |
+| Computer player 1 | 2.59 | 21.8% | 24.3% | 27.4% | 26.5% | 23,701 |
+| Computer player 2 | 2.53 | 24.1% | 25.4% | 24.2% | 26.3% | 25,123 |
+| Computer player 3 | 2.65 | 20.2% | 23.5% | 27.2% | 29.1% | 23,085 |
 
-Break-even is 2.50 and one standard error on 560 hanchan is 0.047, so 2.32 is nearly four standard
-errors better. With a computer player in the same seat the figure is 2.51 (2,000 hanchan). Per hand
-the evaluator wins about as often as they do (18.1%) and deals in no more (8.8%); the difference is
-that its wins are larger and it comes last far less often.
+Break-even is 2.50 and one standard error on 1,008 hanchan is 0.035, so 2.24 is more than seven
+standard errors better. With a computer player in the same seat the figure is 2.51 (2,016
+hanchan). Per hand the evaluator wins as often as they do (18.6%) and deals in a little more
+(10.8% against about 10%); the difference is that its wins are larger and it comes first a third
+of the time.
+
+An earlier version scored 2.32 over 560 hanchan, but against computer players who declared riichi
+on every tenpai (see "How a change is judged"); the two figures are not on the same scale.
 
 Two cautions. The computer players are simple, so this shows the evaluator is sound, not that it
-is strong by human standards. And they fold readily against a riichi, so at this table 28% of hands
-end in a draw against 16% in real play, which rewards riichi-and-wait more than people would.
+is strong by human standards. And 25% of hands at this table end in a draw against about 15% in
+real play, which rewards riichi-and-wait a little more than people would.
 
 `pnpm arena` is the same match one hand at a time, for finer statistics (riichi rate, call rate,
 tenpai at the draw). One hand swings thousands of points: fewer than about 2,000 hands, or a few
@@ -233,6 +237,8 @@ principle and not worse, or better by about two standard errors.
 | Placement from South 3 | -0.041 +/- 0.015 places over the last two hands | on |
 | Placement from South 2 as well | -0.010 +/- 0.009 | off |
 | Real noten payments at the draw | +43 +/- 37, +47 +/- 37 | on |
+| Far-hand correction, applied to each hand by its own shanten | -39 +/- 48, calls fall from 38% to 32% | off |
+| Far-hand correction, a call judged by the hand before it | 0 +/- 44, +48 +/- 38 | on |
 | A deal-in ends the hand inside the lookahead | -34 +/- 67 | off |
 | Step-back discount on winnings only | -18 +/- 30 | off |
 | No call margin | -6 +/- 41, calls rise from 32% to 50% of hands | off |
@@ -255,6 +261,10 @@ top table, so some of that gap is left.
   measured slightly better and South 1 slightly worse, neither clearly. Points changing hands
   between two opponents (the leader dealing in to the player behind me) are not modelled, and
   neither is what a dealer's 連荘 renchan is worth.
+- **Far hands are corrected, not modelled.** The tree follows only draws that bring a hand closer
+  to tenpai, so it forecast a hand two or more away to win about half as often as it does. The
+  forecast is multiplied by a measured table (`FAR_HAND_WIN`, by shanten, turn and open or closed),
+  which makes the number right without making the tree see why.
 - **Going back a shanten is discounted by hand.** The tree finds tegawari only at the root, so it
   sees every improving draw of a slow hand but not all of a faster one's. Without a correction
   (`STEP_BACK_DISCOUNT`) it went backwards too often. Close to tenpai the tree is nearly exact and

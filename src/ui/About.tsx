@@ -16,11 +16,11 @@ const SECTIONS: { title: string; text: string }[] = [
   },
   {
     title: 'How it is checked',
-    text: 'Playing its own first choice against the three computer players for 560 whole hanchan, the evaluator finished 2.32 on average (2.50 is break-even), first 29% of the time and last 17%. The computer players are simple, so this shows the advice is sound, not that it is expert.',
+    text: 'Playing its own first choice against the three computer players for 1,008 whole hanchan, the evaluator finished 2.24 on average (2.50 is break-even), first 34% of the time and last 18%. Its forecasts are checked too: over 3,080 hands, on the decisions where it pressed on it forecast a win 16.9% of the time and won 16.5%. The computer players are simple, so this shows the advice is sound, not that it is expert.',
   },
   {
     title: 'What it does not see',
-    text: 'It plays each hand for points and ignores placement, so it will not tell you to play small to keep first in {{oorasu}}. It reads discards for {{suji}}, {{kabe}}, early discards and flush hands, but not finer tells such as {{tedashi}} order. The opponents are deliberately ordinary club players, not experts. Treat a close call as a close call: two moves within a hundred points are both fine.',
+    text: 'It weighs the final order only from South 3; earlier hands are played for points. It reads discards for {{suji}}, {{kabe}}, early discards and flush hands, but not finer tells such as {{tedashi}} order. The opponents are deliberately ordinary club players, not experts. Treat a close call as a close call: two moves within a hundred points are both fine.',
   },
   {
     title: 'The rules at this table',
