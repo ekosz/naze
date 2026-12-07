@@ -3,20 +3,23 @@
  * an opponent is tenpai, and what their hand costs. Plays bot-vs-bot hands and
  * compares, from the point of view of the player about to discard,
  *   - the model's chance that each opponent is tenpai with how often they are;
- *   - the model's cost of a deal-in with what the ron really paid.
+ *   - the model's cost of a deal-in with what the ron really paid;
+ *   - for open and silent hands that are tenpai, the model's chance that a
+ *     tile is one of their winning tiles with how often it is.
  *
  *   tsx scripts/values.ts [hands]
  */
-import { type Threat, assessThreats } from '../src/ai/danger'
+import { type Threat, assessThreats, classify } from '../src/ai/danger'
 import { defaultStyles, stepTable, type Table } from '../src/ai/driver'
 import { type View, makeView } from '../src/ai/view'
 import { Round } from '../src/engine/game'
-import { kindOf } from '../src/engine/tiles'
+import { isHonor, kindOf } from '../src/engine/tiles'
 
 const N = Number(process.argv[2] ?? 3000)
 type Bucket = { n: number; model: number; actual: number }
 const tenpai = new Map<string, Bucket>()
 const value = new Map<string, Bucket>()
+const hit = new Map<string, Bucket>()
 const add = (m: Map<string, Bucket>, key: string, model: number, actual: number): void => {
   const b = m.get(key) ?? { n: 0, model: 0, actual: 0 }
   b.n++
@@ -38,7 +41,17 @@ for (let g = 0; g < N; g++) {
     for (const t of threats) {
       if (t.kind === 'riichi') continue
       const melds = round.players[t.seat].melds.filter((m) => m.type !== 'ankan').length
-      add(tenpai, `${t.kind} ${t.kind === 'open' ? `${melds} melds ` : ''}turn ${String(turn).padStart(2)}+`, t.tenpai, round.waits(t.seat).length > 0 ? 1 : 0)
+      const waits = new Set(round.waits(t.seat))
+      add(tenpai, `${t.kind} ${t.kind === 'open' ? `${melds} melds ` : ''}turn ${String(turn).padStart(2)}+`, t.tenpai, waits.size > 0 ? 1 : 0)
+      if (!waits.size) continue
+      for (let k = 0; k < 34; k++) {
+        if (t.genbutsu[k] || (view.counts[k] === 0 && view.live[k] === 0)) continue
+        const c = classify(view, t, k)
+        const n = (k % 9) + 1
+        const group = isHonor(k) ? 'honor' : n === 1 || n === 9 ? '1-9' : n === 2 || n === 8 ? '2-8' : n === 3 || n === 7 ? '3-7' : '4-5-6'
+        add(hit, `${t.kind} ${isHonor(k) ? 'honor' : `${c.id} ${group}`}`, t.hit[k], waits.has(k) ? 1 : 0)
+        add(hit, `${t.kind} all tiles`, t.hit[k], waits.has(k) ? 1 : 0)
+      }
     }
   } while (stepTable(table))
   const res = round.result
@@ -64,3 +77,4 @@ const show = (title: string, m: Map<string, Bucket>, scale: number, digits: numb
 }
 show('Chance an opponent is tenpai, % (seen by the player to move)', tenpai, 100, 1)
 show('Cost of a deal-in, points (model before the discard, against what the ron paid)', value, 1, 0)
+show('Chance a tile is a winning tile of a tenpai hand that has not declared riichi, %', hit, 100, 2)

@@ -10,6 +10,7 @@ import type { CallAction, CallOptions, Round, TurnAction, TurnOptions } from '..
 import { keyed } from '../engine/rng'
 import { shanten, shantenStandard } from '../engine/shanten'
 import { type Kind, type TileId, isAka, isDragon, isHonor, isYaochuu, kindOf, suitOf } from '../engine/tiles'
+import { evaluateWin, payment } from '../engine/yaku'
 import { type Threat, assessThreats } from './danger'
 import { type View, makeView } from './view'
 
@@ -95,6 +96,34 @@ function hasYakuPath(view: View, counts: number[], meldKinds: { pon: boolean; ki
   if (Math.max(suit[0], suit[1], suit[2]) + suit[3] >= total - 1) return true // 混一色 honitsu
   if (pairs >= 4 && meldKinds.every((m) => m.pon)) return true // 対々和 toitoi
   return false
+}
+
+/**
+ * What a closed tenpai hand wins by ron without declaring riichi: the share
+ * of its live winning tiles that have a yaku, and the average payment on them.
+ */
+function silentRon(view: View, counts: number[], aka: number): { share: number; points: number } {
+  let dora = 0
+  for (let k = 0; k < 34; k++) dora += counts[k] * view.doraValue[k]
+  for (const m of view.melds) for (const t of m.tiles) dora += view.doraValue[kindOf(t)]
+  let live = 0
+  let withYaku = 0
+  let points = 0
+  for (let k = 0; k < 34; k++) {
+    if (!view.live[k] || counts[k] >= 4) continue
+    counts[k]++
+    const input = { hand: counts, melds: view.melds, winKind: k, tsumo: false, bakaze: view.bakaze, jikaze: view.jikaze, dora: dora + view.doraValue[k], aka }
+    if (evaluateWin({ ...input, riichi: 1 })) {
+      live += view.live[k]
+      const silent = evaluateWin({ ...input, riichi: 0 })
+      if (silent) {
+        withYaku += view.live[k]
+        points += view.live[k] * payment(silent.base, view.isDealer, false, 0).ron
+      }
+    }
+    counts[k]--
+  }
+  return { share: live ? withYaku / live : 0, points: withYaku ? points / withYaku : 0 }
 }
 
 const meldKindsOf = (view: View): { pon: boolean; kind: Kind }[] =>
@@ -186,11 +215,30 @@ export function botTurn(round: Round, opts: TurnOptions, style: BotStyle): TurnA
     }
   }
 
-  // 立直 riichi?
+  // 立直 riichi, or 黙聴 damaten? People stay silent with a hand that is big
+  // enough already, with a bad wait against someone else's riichi, sometimes
+  // with a bad wait and no yaku while the hand can still improve, and more and
+  // more often as the wall runs down.
   if (best.s === 0 && opts.riichiDiscards.some((t) => kindOf(t) === best.k)) {
     const late = view.drawsLeft <= 2
     const thin = best.u <= 2 && view.turn >= 12
-    if (!late && !thin) {
+    let silent = late || thin
+    if (!silent) {
+      counts[best.k]--
+      const ron = silentRon(view, counts, view.akaInHand - (isAka(best.tile) ? 1 : 0))
+      counts[best.k]++
+      const allYaku = ron.share > 0.99
+      const chased = threats.some((t) => t.kind === 'riichi')
+      let p = 0
+      if (allYaku && ron.points >= 7700) p = 0.9
+      else if (allYaku && ron.points >= 5200) p = 0.85 - 0.5 * style.aggression
+      else if (allYaku && best.u <= 4) p = chased ? 0.75 : 0.45
+      else if (ron.share === 0 && best.u <= 4 && view.turn <= 8) p = 0.1 + 0.6 * (1 - style.aggression)
+      if (view.turn >= 11) p = Math.max(p, allYaku ? 0.7 : 0.12 * (view.turn - 10))
+      // One draw per hand, so a player who stays silent keeps to it.
+      silent = keyed(round.seed, seat, 7) < p
+    }
+    if (!silent) {
       const tile = opts.riichiDiscards.find((t) => kindOf(t) === best.k && isAka(t) === isAka(best.tile)) ?? best.tile
       return { type: 'discard', tile, riichi: true }
     }

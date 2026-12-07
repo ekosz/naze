@@ -17,7 +17,7 @@ import { arg, has, playRound, progress, setKnobs } from './play'
 
 // hand, shanten, turn, fold, riichi declared, strongest threat (0 quiet, 1 open, 2 riichi),
 // forecast win, forecast points, forecast deal-in on this tile, forecast deal-in at all,
-// then: won, dealt in, points, dealt in on this tile
+// then: won, dealt in, points, dealt in on this tile, hand is open
 const THREAT = ['no visible threat', 'open hand', 'riichi']
 
 if (has('summary')) {
@@ -46,6 +46,7 @@ if (has('summary')) {
     add(`1 ${plan}, ${r[1]}-shanten`, r)
     add(`2 ${plan}, turn ${String(3 * Math.floor(r[2] / 3)).padStart(2)}+`, r)
     add(`3 ${plan}, ${THREAT[r[5]]}`, r)
+    if (!r[3] && r[1] >= 2) add(`7 push, ${r[14] ? 'open' : 'closed'}, ${Math.min(4, r[1])}${r[1] >= 4 ? '+' : ''}-shanten, ${r[2] <= 4 ? 'turn 1-4' : r[2] <= 8 ? 'turn 5-8' : r[2] <= 12 ? 'turn 9-12' : 'turn 13+'}`, r)
     if (r[4]) add('4 riichi declared', r)
     if (!r[3] && r[1] === 0 && !r[4]) add('4 tenpai, no riichi', r)
     add(`5 all ${plan}`, r)
@@ -53,7 +54,7 @@ if (has('summary')) {
   }
   console.log(`${hands.size} hands. Each row: decisions of one kind; what the evaluator forecast for its own choice, and what happened.`)
   console.log('"this tile" is the chance the discard itself deals in; "points" is for the whole hand, +/- one standard error.\n')
-  console.log('case'.padEnd(28), 'decisions'.padStart(9), ' win: forecast', 'actual'.padStart(7), '  this tile: forecast', 'actual'.padStart(7), '  points: forecast', 'actual'.padStart(7), '+/-'.padStart(5))
+  console.log('case'.padEnd(40), 'decisions'.padStart(9), ' win: forecast', 'actual'.padStart(7), '  this tile: forecast', 'actual'.padStart(7), '  points: forecast', 'actual'.padStart(7), '+/-'.padStart(5))
   let group = ''
   for (const key of [...by.keys()].sort()) {
     const b = by.get(key)!
@@ -63,7 +64,7 @@ if (has('summary')) {
     const pct = (x: number, d = 1): string => ((100 * x) / b.n).toFixed(d) + '%'
     // Decisions of one hand share its outcome, so the error is per hand, roughly 12 decisions each.
     const se = Math.sqrt(b.pts2 / b.n / Math.max(1, b.n / 12))
-    console.log(key.slice(2).padEnd(28), String(b.n).padStart(9), pct(b.win).padStart(14), pct(b.won).padStart(7), pct(b.now, 2).padStart(21), pct(b.dealtNow, 2).padStart(7), (b.ev / b.n).toFixed(0).padStart(18), (b.pts / b.n).toFixed(0).padStart(7), se.toFixed(0).padStart(5))
+    console.log(key.slice(2).padEnd(40), String(b.n).padStart(9), pct(b.win).padStart(14), pct(b.won).padStart(7), pct(b.now, 2).padStart(21), pct(b.dealtNow, 2).padStart(7), (b.ev / b.n).toFixed(0).padStart(18), (b.pts / b.n).toFixed(0).padStart(7), se.toFixed(0).padStart(5))
   }
 } else {
   const N = Number(process.argv[2] ?? 100)
@@ -82,10 +83,10 @@ if (has('summary')) {
       const later = folding ? 0 : Math.min(1, c.futureRisk / worst)
       const threat = a.threats.some((t) => t.kind === 'riichi') ? 2 : a.threats.some((t) => t.kind === 'open') ? 1 : 0
       at.push(round.players[0].discards.length)
-      rows.push([g, c.shanten, a.view.turn, folding ? 1 : 0, c.riichi ? 1 : 0, threat, folding ? 0 : c.winProb, c.ev, c.dealIn, c.dealIn + (1 - c.dealIn) * later])
+      rows.push([g, c.shanten, a.view.turn, folding ? 1 : 0, c.riichi ? 1 : 0, threat, folding ? 0 : c.winProb, c.ev, c.dealIn, c.dealIn + (1 - c.dealIn) * later, a.view.meldCount > 0 ? 1 : 0])
     })
     const last = round.players[0].discards.length - 1
-    rows.forEach((r, i) => console.log([...r, h.win[0] ? 1 : 0, h.dealIn[0] ? 1 : 0, h.points[0], h.dealIn[0] && at[i] === last ? 1 : 0].join(',')))
+    rows.forEach((r, i) => console.log([...r.slice(0, 10), h.win[0] ? 1 : 0, h.dealIn[0] ? 1 : 0, h.points[0], h.dealIn[0] && at[i] === last ? 1 : 0, r[10]].join(',')))
   }
   progress(N, N)
 }
