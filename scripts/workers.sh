@@ -17,10 +17,10 @@ run_workers() {
   shift 4
 
   # One batch at a time. ([s] keeps the pattern from matching this shell.)
-  if pgrep -f '[s]cripts/(arena|hanchan)\.ts' > /dev/null; then
+  if pgrep -f '[s]cripts/(arena|hanchan|ab)\.ts' > /dev/null; then
     echo "another arena or hanchan batch is still running:" >&2
-    pgrep -af '[s]cripts/(arena|hanchan)\.ts' | head -3 >&2
-    echo "wait for it, or stop it with: pkill -f '[s]cripts/(arena|hanchan)\\.ts'" >&2
+    pgrep -af '[s]cripts/(arena|hanchan|ab)\.ts' | head -3 >&2
+    echo "wait for it, or stop it with: pkill -f '[s]cripts/(arena|hanchan|ab)\\.ts'" >&2
     return 1
   fi
 

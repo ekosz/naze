@@ -7,7 +7,7 @@
  */
 
 import type { CallAction, CallOptions, Round, TurnAction, TurnOptions } from '../engine/game'
-import type { Rng } from '../engine/rng'
+import { keyed } from '../engine/rng'
 import { shanten, shantenStandard } from '../engine/shanten'
 import { type Kind, type TileId, isAka, isDragon, isHonor, isYaochuu, kindOf, suitOf } from '../engine/tiles'
 import { type Threat, assessThreats } from './danger'
@@ -100,7 +100,11 @@ function hasYakuPath(view: View, counts: number[], meldKinds: { pon: boolean; ki
 const meldKindsOf = (view: View): { pon: boolean; kind: Kind }[] =>
   view.melds.map((m) => ({ pon: m.type !== 'chii', kind: Math.min(...m.tiles.map(kindOf)) }))
 
-export function botTurn(round: Round, opts: TurnOptions, style: BotStyle, rng: Rng): TurnAction {
+export function botTurn(round: Round, opts: TurnOptions, style: BotStyle): TurnAction {
+  // Every random choice is keyed to the hand, the seat, the turn and the tile
+  // it concerns, so the same situation always gets the same slip.
+  const step = round.players[opts.seat].discards.length
+  const chance = (tag: number, item: number): number => keyed(round.seed, opts.seat, step, tag, item)
   if (opts.canTsumo) return { type: 'tsumo' }
   const seat = opts.seat
   const obs = round.observe(seat)
@@ -132,7 +136,7 @@ export function botTurn(round: Round, opts: TurnOptions, style: BotStyle, rng: R
   }
 
   // 暗槓 ankan when it costs nothing.
-  if (opts.ankan.length && !threats.some((t) => t.kind === 'riichi') && rng.next() < 0.7) {
+  if (opts.ankan.length && !threats.some((t) => t.kind === 'riichi') && chance(1, opts.ankan[0]) < 0.7) {
     const k = opts.ankan[0]
     counts[k] -= 4
     const after = shantenStandard(counts, melds + 1)
@@ -140,7 +144,7 @@ export function botTurn(round: Round, opts: TurnOptions, style: BotStyle, rng: R
     // 14 tiles before the kan: compare with the best 13-tile shanten.
     if (after <= minS) return { type: 'ankan', kind: k }
   }
-  if (opts.kakan.length && minS <= 1 && !threats.some((t) => t.kind === 'riichi') && rng.next() < 0.5) {
+  if (opts.kakan.length && minS <= 1 && !threats.some((t) => t.kind === 'riichi') && chance(2, opts.kakan[0]) < 0.5) {
     return { type: 'kakan', tile: opts.kakan[0] }
   }
 
@@ -175,7 +179,7 @@ export function botTurn(round: Round, opts: TurnOptions, style: BotStyle, rng: R
   const pressure = danger.length > 0 ? 1 / 220 : 1 / 600
   for (const o of options) {
     if (o.s > minS) continue
-    const score = o.u - o.keep - o.cost * pressure + (rng.next() - 0.5) * style.looseness
+    const score = o.u - o.keep - o.cost * pressure + (chance(3, o.tile) - 0.5) * style.looseness
     if (score > bestScore) {
       bestScore = score
       best = o
@@ -194,7 +198,8 @@ export function botTurn(round: Round, opts: TurnOptions, style: BotStyle, rng: R
   return { type: 'discard', tile: best.tile }
 }
 
-export function botCall(round: Round, call: CallOptions, style: BotStyle, rng: Rng): CallAction {
+export function botCall(round: Round, call: CallOptions, style: BotStyle): CallAction {
+  const chance = (tag: number, a: number, b: number): number => keyed(round.seed, call.seat, round.discardCount, tag, a * 136 + b)
   if (call.ron) return { type: 'ron' }
   const obs = round.observe(call.seat)
   const view = makeView(obs)
@@ -238,13 +243,13 @@ export function botCall(round: Round, call: CallOptions, style: BotStyle, rng: R
     const yakuhaiPon = type === 'pon' && (isDragon(k) || k === view.bakaze || k === view.jikaze)
     const alreadyOpen = !view.menzen
     // A closed hand close to a good riichi usually stays closed.
-    if (!alreadyOpen && !yakuhaiPon && before <= 1 && rng.next() > style.calling * 0.4) return false
+    if (!alreadyOpen && !yakuhaiPon && before <= 1 && chance(4, pair[0], pair[1]) > style.calling * 0.4) return false
     let want = style.calling
     if (yakuhaiPon) want += 0.45
     if (alreadyOpen) want += 0.35
     if (s === 0) want += 0.2
     if (view.turn >= 9) want += 0.15
-    return rng.next() < want
+    return chance(5, pair[0], pair[1]) < want
   }
 
   for (const pair of call.pon) if (consider('pon', pair)) return { type: 'pon', tiles: pair }

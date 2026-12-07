@@ -34,7 +34,6 @@ import { type ScenarioSpec, scenario } from './ai/scenario'
 import { relativeSeat } from './ai/view'
 import { ALL_TERMS, getTerm } from './content'
 import { type CallAction, type CallOptions, Round, type TurnAction, type TurnOptions } from './engine/game'
-import { Rng } from './engine/rng'
 import { shanten } from './engine/shanten'
 import { type TileId, WIND_KANJI, countsOfTiles, isAka, kindOf, kindStr, kindsStr, tileStr, tilesStr } from './engine/tiles'
 import { YAKU } from './engine/yaku'
@@ -308,7 +307,7 @@ function seatViews(round: Round, me: number): SeatView[] {
 export function playSession(spec: SessionSpec): SessionView {
   const me = 0
   const round = new Round({ seed: spec.seed >>> 0 })
-  const table: Table = { round, human: me, styles: defaultStyles(me), rng: new Rng((spec.seed >>> 0) ^ 0x9e3779b9) }
+  const table: Table = { round, human: me, styles: defaultStyles(me) }
   const queue = [...(spec.actions ?? [])]
   const gradeAll = spec.grade === 'all'
   const history: string[] = []

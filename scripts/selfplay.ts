@@ -1,14 +1,13 @@
 /** Bot-vs-bot games: checks engine invariants and prints table statistics. */
 import { defaultStyles, stepTable, type Table } from '../src/ai/driver'
 import { Round } from '../src/engine/game'
-import { Rng } from '../src/engine/rng'
 
 const N = Number(process.argv[2] ?? 2000)
 const stat = { tsumo: 0, ron: 0, draw: 0, riichi: 0, called: 0, winPts: 0, wins: 0, dealIn: 0, turns: 0, dealerWins: 0, riichiWins: 0, openWins: 0, damaWins: 0, han: new Map<number, number>(), yaku: new Map<string, number>(), kan: 0, tenpaiAtDraw: 0, riichiDealIn: 0, riichiHands: 0 }
 const t0 = performance.now()
 for (let g = 0; g < N; g++) {
   const round = new Round({ seed: 1000 + g })
-  const table: Table = { round, human: -1, styles: defaultStyles(-1), rng: new Rng(g * 7 + 1) }
+  const table: Table = { round, human: -1, styles: defaultStyles(-1) }
   let steps = 0
   while (stepTable(table)) {
     if (++steps > 2000) throw new Error(`round ${g} did not end`)

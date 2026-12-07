@@ -1,7 +1,6 @@
 /** Runs the computer players until the round needs a human, or ends. */
 
 import { type CallAction, type Round } from '../engine/game'
-import type { Rng } from '../engine/rng'
 import { BOT_STYLES, type BotStyle, botCall, botTurn } from './bot'
 
 export interface Table {
@@ -9,7 +8,6 @@ export interface Table {
   /** Seat played by a person, or -1 for an all-computer table. */
   human: number
   styles: BotStyle[]
-  rng: Rng
 }
 
 export function defaultStyles(human: number): BotStyle[] {
@@ -25,11 +23,11 @@ export function defaultStyles(human: number): BotStyle[] {
  * behalf once they have decided.
  */
 export function stepTable(table: Table, humanCall?: CallAction): boolean {
-  const { round, human, styles, rng } = table
+  const { round, human, styles } = table
   if (round.phase === 'end') return false
   if (round.phase === 'turn') {
     if (round.turn === human) return false
-    round.playTurn(botTurn(round, round.turnOptions(), styles[round.turn], rng))
+    round.playTurn(botTurn(round, round.turnOptions(), styles[round.turn]))
     return true
   }
   const offers = round.callOptions()
@@ -37,7 +35,7 @@ export function stepTable(table: Table, humanCall?: CallAction): boolean {
   if (mine && !humanCall) return false
   const responses: Partial<Record<number, CallAction>> = {}
   for (const o of offers) {
-    responses[o.seat] = o.seat === human ? humanCall! : botCall(round, o, styles[o.seat], rng)
+    responses[o.seat] = o.seat === human ? humanCall! : botCall(round, o, styles[o.seat])
   }
   round.resolveCalls(responses)
   return true

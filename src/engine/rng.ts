@@ -34,3 +34,20 @@ export class Rng {
     return a[this.int(a.length)]
   }
 }
+
+/**
+ * A random number in [0, 1) that depends only on its keys, not on how many
+ * numbers were drawn before it. Two runs that reach the same situation get the
+ * same number even if they got there by different routes, which is what lets
+ * two versions of a player be compared on the same deals.
+ */
+export function keyed(...keys: number[]): number {
+  let h = 0x9e3779b9
+  for (const k of keys) {
+    h = Math.imul(h ^ (k | 0), 0x85ebca6b)
+    h ^= h >>> 13
+    h = Math.imul(h, 0xc2b2ae35)
+    h ^= h >>> 16
+  }
+  return (h >>> 0) / 4294967296
+}

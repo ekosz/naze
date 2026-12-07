@@ -20,7 +20,6 @@ import { type Explanation, explainCall, explainKan, explainTurn, kanLabel, terms
 import type { GradeId } from '../ai/params'
 import { type CallAction, type CallOptions, Round, type TurnAction, type TurnOptions } from '../engine/game'
 import { type MatchState, applyRound, newMatch, roundOptions } from '../engine/match'
-import { Rng } from '../engine/rng'
 import { type Kind, type TileId, isAka, kindOf, kindStr } from '../engine/tiles'
 
 export interface Settings {
@@ -205,7 +204,7 @@ export class Game {
     this.handNumber++
     this.matchBefore = this.match
     const round = new Round(this.match ? roundOptions(this.match, this.seed) : { seed: this.seed })
-    this.table = { round, human: this.human, styles: defaultStyles(this.human), rng: new Rng(this.seed ^ 0x9e3779b9) }
+    this.table = { round, human: this.human, styles: defaultStyles(this.human) }
     this.pendingTurn = null
     this.pendingCall = null
     this.review = null
@@ -264,7 +263,7 @@ export class Game {
   private deal(seed: number): void {
     this.seed = seed >>> 0
     const round = new Round({ seed: this.seed })
-    this.table = { round, human: this.human, styles: defaultStyles(this.human), rng: new Rng(this.seed ^ 0x9e3779b9) }
+    this.table = { round, human: this.human, styles: defaultStyles(this.human) }
     this.decisions = []
     this.callout = null
     this.apply = null

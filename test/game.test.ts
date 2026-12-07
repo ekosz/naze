@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultStyles, stepTable, type Table } from '../src/ai/driver'
 import { Round } from '../src/engine/game'
-import { Rng } from '../src/engine/rng'
 import { parseTiles } from '../src/engine/tiles'
 
 describe('a round of mahjong', () => {
@@ -9,7 +8,7 @@ describe('a round of mahjong', () => {
     const ends = { tsumo: 0, ron: 0, ryuukyoku: 0 }
     for (let g = 0; g < 300; g++) {
       const round = new Round({ seed: 31337 + g })
-      const table: Table = { round, human: -1, styles: defaultStyles(-1), rng: new Rng(g + 1) }
+      const table: Table = { round, human: -1, styles: defaultStyles(-1) }
       let steps = 0
       while (stepTable(table)) {
         expect(++steps).toBeLessThan(2000)

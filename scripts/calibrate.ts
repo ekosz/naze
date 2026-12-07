@@ -11,7 +11,6 @@ import { assessThreats, classify } from '../src/ai/danger'
 import { defaultStyles, stepTable, type Table } from '../src/ai/driver'
 import { makeView } from '../src/ai/view'
 import { Round } from '../src/engine/game'
-import { Rng } from '../src/engine/rng'
 import { isHonor } from '../src/engine/tiles'
 
 const N = Number(process.argv[2] ?? 3000)
@@ -37,7 +36,7 @@ const LATE: Record<string, string> = {
 
 for (let g = 0; g < N; g++) {
   const round = new Round({ seed: 50000 + g })
-  const table: Table = { round, human: -1, styles: defaultStyles(-1), rng: new Rng(g * 13 + 5) }
+  const table: Table = { round, human: -1, styles: defaultStyles(-1) }
   let sampledFresh = false
   let sampledLate = false
   while (stepTable(table)) {
