@@ -20,6 +20,8 @@ const flag = (name: string): number | undefined => {
 }
 TUNING.callMargin = flag('call-margin') ?? TUNING.callMargin
 TUNING.riskWeight = flag('risk-weight') ?? TUNING.riskWeight
+TUNING.reserveWeight = flag('reserve-weight') ?? TUNING.reserveWeight
+TUNING.foldWeight = flag('fold-weight') ?? TUNING.foldWeight
 /** --no-call: the evaluator never calls. --bot-calls: it calls when the bot policy would. */
 const NO_CALL = process.argv.includes('--no-call')
 const BOT_CALLS = process.argv.includes('--bot-calls')

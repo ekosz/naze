@@ -239,4 +239,8 @@ export const TUNING = {
   callMargin: CALL_MARGIN,
   /** Multiplier on every deal-in cost: above 1 plays more cautiously. */
   riskWeight: 1,
+  /** Multiplier on the safety-reserve term. */
+  reserveWeight: 1,
+  /** Multiplier on how readily a hand that is not tenpai folds to a new threat. */
+  foldWeight: 1,
 }

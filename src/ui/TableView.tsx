@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { relativeSeat } from '../ai/view'
 import type { CallAction, DiscardEntry, PlayerState, Round } from '../engine/game'
 import { type Kind, type TileId, WIND_KANJI, WIND_ROMAJI, doraOf, isAka, kindKanji, kindOf, kindRomaji } from '../engine/tiles'
+import { placements } from '../engine/match'
 import { type Meld, limitName } from '../engine/yaku'
 import { useUi } from './context'
 import { DRILL_LABEL, type DrillTheme, type Game } from './game'
@@ -107,10 +108,25 @@ function Center({ game }: { game: Game }): ReactNode {
   const round = game.round
   const { numbers } = useUi()
   const bakaze = round.bakaze - 27
+  const m = game.matchBefore
   return (
     <div className="center">
       <div className="center-round">
-        <span lang="ja">{WIND_KANJI[bakaze]}場</span> <i>{WIND_ROMAJI[bakaze]}-ba</i>
+        {m ? (
+          <>
+            <span lang="ja">
+              {WIND_KANJI[bakaze]}
+              {(m.kyoku % 4) + 1}局
+            </span>{' '}
+            <i>
+              {WIND_ROMAJI[bakaze]} {(m.kyoku % 4) + 1}
+            </i>
+          </>
+        ) : (
+          <>
+            <span lang="ja">{WIND_KANJI[bakaze]}場</span> <i>{WIND_ROMAJI[bakaze]}-ba</i>
+          </>
+        )}
       </div>
       <div className="center-dora">
         <TermLink id="dora" text="ドラ dora" />
@@ -427,13 +443,40 @@ function Result({ game }: { game: Game }): ReactNode {
           </span>
         ))}
       </div>
+      {game.match && (
+        <div className="standings">
+          <h3>
+            {game.match.finished ? (
+              <>
+                <span lang="ja">半荘</span> <i>hanchan</i> over
+              </>
+            ) : (
+              'Standings'
+            )}
+          </h3>
+          <ol>
+            {placements(game.match)
+              .map((place, seat) => ({ place, seat }))
+              .sort((a, b) => a.place - b.place)
+              .map(({ place, seat }) => (
+                <li key={seat} className={seat === game.human ? 'standing-me' : ''}>
+                  <span className="standing-place">{place}</span>
+                  <span>{name(seat)}</span>
+                  <span className="standing-score">{game.match!.scores[seat].toLocaleString('en-US')}</span>
+                </li>
+              ))}
+          </ol>
+        </div>
+      )}
       <div className="result-buttons">
-        <button type="button" className="btn btn-primary" onClick={() => game.nextHand()}>
-          Next hand
+        <button type="button" className="btn btn-primary" onClick={() => game.continueHands()}>
+          {game.match ? (game.match.finished ? 'New hanchan' : 'Next hand') : 'Next hand'}
         </button>
-        <button type="button" className="btn" onClick={() => game.replayHand()} title="Deal the same tiles again and try other choices">
-          Replay this hand
-        </button>
+        {!game.match && (
+          <button type="button" className="btn" onClick={() => game.replayHand()} title="Deal the same tiles again and try other choices">
+            Replay this hand
+          </button>
+        )}
       </div>
     </div>
   )
@@ -442,8 +485,11 @@ function Result({ game }: { game: Game }): ReactNode {
 function ModeBar({ game }: { game: Game }): ReactNode {
   return (
     <div className="modebar">
-      <button type="button" className={game.mode === 'hand' ? 'mode mode-on' : 'mode'} onClick={() => game.nextHand()}>
-        Full hands
+      <button type="button" className={game.mode === 'hand' && !game.match ? 'mode mode-on' : 'mode'} onClick={() => game.nextHand()}>
+        Single hands
+      </button>
+      <button type="button" className={game.mode === 'hand' && game.match ? 'mode mode-on' : 'mode'} onClick={() => game.startHanchan()}>
+        <span lang="ja">半荘</span> <i>hanchan</i>
       </button>
       <span className="modebar-label">
         <span lang="ja">何切る</span> <i>nani kiru</i> drills:

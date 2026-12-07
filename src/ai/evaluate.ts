@@ -522,7 +522,7 @@ function buildCandidate(a: BuildArgs): Candidate {
   const reserve = reserveOf(threats, counts, setup.melds.length, node.shanten)
   const existing = threats.reduce((m, t) => Math.max(m, t.tenpai), 0)
   const avgValue = threats.reduce((s, t) => s + t.value, 0) / Math.max(1, threats.length)
-  const reserveCost = committed ? 0 : threatSoon(view.turn) * (1 - existing) * reserve.danger * avgValue
+  const reserveCost = committed ? 0 : threatSoon(view.turn) * (1 - existing) * reserve.danger * avgValue * TUNING.reserveWeight
 
   const canFold = !committed
   // The lookahead itself may have decided the hand is not worth carrying on with.

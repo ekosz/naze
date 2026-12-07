@@ -94,8 +94,8 @@ export function App(): ReactNode {
           </nav>
           <div className="topbar-right">
             {tab === 'play' && (
-              <button type="button" className="btn btn-quiet" onClick={() => game.nextHand()}>
-                New hand
+              <button type="button" className="btn btn-quiet" onClick={() => (game.match ? game.startHanchan() : game.nextHand())}>
+                {game.match ? 'New hanchan' : 'New hand'}
               </button>
             )}
             <button type="button" className="btn btn-quiet" onClick={() => setSettingsOpen((o) => !o)} aria-expanded={settingsOpen}>

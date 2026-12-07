@@ -21,7 +21,7 @@
 import { shanten, shantenStandard } from '../engine/shanten'
 import { type Kind, isHonor, isYaochuu } from '../engine/tiles'
 import { type Meld, type WinResult, type YakuId, basePoints, decompose, evaluateWin, payment } from '../engine/yaku'
-import { CALL_FACTOR, FOLD_WHEN_THREATENED, RIICHI_BONUS_HAN, RON_FACTOR, RON_TILE_BIAS } from './params'
+import { CALL_FACTOR, FOLD_WHEN_THREATENED, RIICHI_BONUS_HAN, RON_FACTOR, RON_TILE_BIAS, TUNING } from './params'
 
 /** riichi: closed, will riichi when tenpai. dama: closed, stays silent. open: will call. */
 export type Mode = 'riichi' | 'dama' | 'open'
@@ -122,7 +122,7 @@ function survive(ctx: OffenseCtx, t: number, s: number): number {
   const i = ctx.draws - t
   const sigma = ctx.sigma[i] ?? 1
   if (s <= 0) return sigma
-  return sigma * (1 - (ctx.threat[i] ?? 0) * FOLD_WHEN_THREATENED[Math.min(2, s)])
+  return sigma * (1 - (ctx.threat[i] ?? 0) * Math.min(1, FOLD_WHEN_THREATENED[Math.min(2, s)] * TUNING.foldWeight))
 }
 
 /**
@@ -239,6 +239,7 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
   let pTsumo = 0
   let pRon = 0
   let pv = 0
+  let pvTsumo = 0
   let liveTotal = 0
   const kappa = 3 * RON_FACTOR[ctx.mode]
   const waitKinds: Kind[] = []
@@ -264,6 +265,7 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
     if (tsumo.points > 0) {
       pTsumo += rate
       pv += rate * tsumo.points
+      pvTsumo += rate * tsumo.points
     }
     if (ronPoints > 0) {
       const r = rate * kappa * ronBias(ctx, k)
@@ -282,13 +284,18 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
   const p = Math.min(0.9, pTsumo + pRon)
   node.q = p
   node.tp[0] = 1
-  // Two ways to sit on a tenpai. A: push every tile whatever happens. B: push
-  // only against the players who are threats already, and give up as soon as
-  // someone new attacks. A riichi hand has no B. At each point the hand takes
-  // whichever is worth more, or folds at once if neither is worth anything.
+  // Two ways to sit on a tenpai. A: push every tile whatever happens (for a
+  // closed hand, by declaring riichi). B: stay quiet, push only against the
+  // players who are threats already, and give up as soon as someone new
+  // attacks. At each point the hand takes whichever is worth more, or folds at
+  // once if neither is worth anything.
   const riichi = ctx.mode === 'riichi'
   const a = { f: 0, h: 0, tp: 1, rk: 0 }
   const b = { f: 0, h: 0, tp: 1, rk: 0 }
+  // B's chance to win and its winnings. For a riichi hand, B is "do not declare":
+  // the hand can still win by tsumo, for about half as much (one han less).
+  const pB = riichi ? Math.min(0.9, pTsumo) : p
+  const pvB = riichi ? pvTsumo * 0.5 : pv
   for (let t = 1; t <= T; t++) {
     const i = T - t
     const sigma = ctx.sigma[i] ?? 1
@@ -302,17 +309,18 @@ function leaf(ctx: OffenseCtx, counts: number[]): Node {
     }
     const calm = sigma * (1 - (ctx.threat[i] ?? 0))
     const stepB = {
-      f: calm * (p + (1 - p) * b.f),
-      h: calm * (pv + (1 - p) * b.h),
-      tp: calm * (1 - p) * b.tp,
-      rk: calm * (1 - p) * (ctx.baseCost + b.rk),
+      f: calm * (pB + (1 - pB) * b.f),
+      h: calm * (pvB + (1 - pB) * b.h),
+      tp: calm * (1 - pB) * b.tp,
+      rk: calm * (1 - pB) * (ctx.baseCost + b.rk),
     }
     Object.assign(a, stepA)
     Object.assign(b, stepB)
     // A riichi costs 1,000 that only a win brings back.
     const stick = riichi ? 1000 * (1 - a.f) : 0
     const netA = a.h + a.tp * ctx.tenpaiValue - a.rk - stick
-    const netB = riichi ? -Infinity : b.h + b.tp * ctx.tenpaiValue - b.rk
+    // Once riichi is declared with this discard there is no B.
+    const netB = ctx.committed ? -Infinity : b.h + b.tp * ctx.tenpaiValue - b.rk
     const pick = netA >= netB ? a : b
     if (!ctx.committed && Math.max(netA, netB) < 0) continue // not worth sitting on: fold
     node.f[t] = pick.f

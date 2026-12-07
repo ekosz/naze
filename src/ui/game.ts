@@ -9,6 +9,7 @@ import { type CallAnalysis, type CallChoice, type Candidate, type TurnAnalysis, 
 import { type Explanation, explainCall, explainTurn, termsIn } from '../ai/explain'
 import type { GradeId } from '../ai/params'
 import { type CallAction, type CallOptions, Round, type TurnAction, type TurnOptions } from '../engine/game'
+import { type MatchState, applyRound, newMatch, roundOptions } from '../engine/match'
 import { Rng } from '../engine/rng'
 import { type Kind, type TileId, isAka, kindOf, kindStr } from '../engine/tiles'
 
@@ -126,6 +127,10 @@ export class Game {
   callout: Callout | null = null
   /** 'hand': play hands through. 'drill': jump to one decision with a clear answer. */
   mode: 'hand' | 'drill' = 'hand'
+  /** A 半荘 hanchan in progress: scores, dealer and counters carry from hand to hand. */
+  match: MatchState | null = null
+  /** The match as it stood before the hand on the table (for the round label). */
+  matchBefore: MatchState | null = null
   drillTheme: DrillTheme = 'any'
   /** Looking for a drill position. */
   searching = false
@@ -187,7 +192,8 @@ export class Game {
     if (this.timer) clearTimeout(this.timer)
     this.seed = seed >>> 0
     this.handNumber++
-    const round = new Round({ seed: this.seed })
+    this.matchBefore = this.match
+    const round = new Round(this.match ? roundOptions(this.match, this.seed) : { seed: this.seed })
     this.table = { round, human: this.human, styles: defaultStyles(this.human), rng: new Rng(this.seed ^ 0x9e3779b9) }
     this.pendingTurn = null
     this.pendingCall = null
@@ -201,9 +207,25 @@ export class Game {
     this.schedule(this.delay)
   }
 
+  /** Single hands: a fresh deal at 25,000 each. */
   nextHand(): void {
     this.mode = 'hand'
+    this.match = null
     this.start(Math.floor(Math.random() * 2 ** 31))
+  }
+
+  /** Start a 半荘 hanchan. */
+  startHanchan(): void {
+    this.mode = 'hand'
+    this.match = newMatch(Math.floor(Math.random() * 4))
+    this.start(Math.floor(Math.random() * 2 ** 31))
+  }
+
+  /** The next hand of the hanchan, or of the single-hand series. */
+  continueHands(): void {
+    if (this.match && !this.match.finished) this.start(Math.floor(Math.random() * 2 ** 31))
+    else if (this.match) this.startHanchan()
+    else this.nextHand()
   }
 
   // ------------------------------------------------------------- drills
@@ -216,6 +238,8 @@ export class Game {
   startDrill(theme: DrillTheme = this.drillTheme): void {
     if (this.timer) clearTimeout(this.timer)
     this.mode = 'drill'
+    this.match = null
+    this.matchBefore = null
     this.drillTheme = theme
     this.searching = true
     this.drillAnswered = false
@@ -368,6 +392,7 @@ export class Game {
     const r = this.round.result
     if (!r || this.counted) return
     this.counted = true
+    if (this.match && this.mode === 'hand') this.match = applyRound(this.match, this.round)
     this.stats.hands++
     if (r.wins.some((w) => w.seat === this.human)) this.stats.wins++
     if (r.wins.some((w) => w.from === this.human)) this.stats.dealIns++
